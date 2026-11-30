@@ -62,7 +62,7 @@ internal sealed class MainForm : Form
         var menu = new ToolStripDropDownButton("Vault ▾") { Alignment = ToolStripItemAlignment.Right, ShowDropDownArrow = false };
         menu.DropDownItems.Add("Change master password…", null, async (_, _) => await ChangeMasterAsync());
         menu.DropDownItems.Add("Windows Hello unlock…", null, async (_, _) => await ToggleHelloAsync());
-        menu.DropDownItems.Add("Move vault to another storage…", null, async (_, _) => await MoveAsync());
+        menu.DropDownItems.Add("Copy vault to another storage…", null, async (_, _) => await CopyAsync());
         menu.DropDownItems.Add("Switch vault…", null, (_, _) => Lock());
         menu.DropDownItems.Add(new ToolStripSeparator());
         menu.DropDownItems.Add("Lock  (Ctrl+L)", null, (_, _) => Lock());
@@ -278,26 +278,35 @@ internal sealed class MainForm : Form
         }
     }
 
-    /// <summary>Copy the vault to another storage, verify it, then use it from there. The original stays as a backup.</summary>
-    private async Task MoveAsync()
+    /// <summary>
+    /// Copy the vault to another storage and verify the copy; then either use the copy from now on or keep it as a
+    /// backup only. The original file is never touched.
+    /// </summary>
+    private async Task CopyAsync()
     {
         await Task.Yield();   // let the menu click finish before opening a modal dialog
-        using var f = new VaultEditForm(_settings, VaultEditMode.Move, _vault);
+        using var f = new VaultEditForm(_settings, VaultEditMode.Copy, _vault);
         if (f.ShowDialog(this) != DialogResult.OK) return;
         var target = f.Result;
+        var useCopy = f.UseCopy;
         var (storage, error) = await StorageFactory.CreateAsync(target, _settings.Profiles, _settings.SecretStore);
-        if (storage is null) { MessageBox.Show(this, error, "Move vault"); return; }
+        if (storage is null) { MessageBox.Show(this, error, "Copy vault"); return; }
         if (target.Kind == ProviderKind.LocalFile) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(target.LocalPath))!);
-        SyncResult? moved = null;
+        SyncResult? copied = null;
         await RunAsync(async () =>
         {
-            moved = await _session.MoveToAsync(storage);
-            _vault.SetLocationFrom(target);   // same vault id: offline copy and Hello unlock carry over
-            if (_settings.Profiles.Vault(_vault.Id) is { } stored && !ReferenceEquals(stored, _vault)) stored.SetLocationFrom(target);
-            _settings.Save();
-            return moved;
+            copied = await _session.CopyToAsync(storage, useCopy);
+            if (useCopy)
+            {
+                _vault.SetLocationFrom(target);   // same vault id: offline copy and Hello unlock carry over
+                if (_settings.Profiles.Vault(_vault.Id) is { } stored && !ReferenceEquals(stored, _vault)) stored.SetLocationFrom(target);
+                _settings.Save();
+            }
+            return copied;
         });
-        if (moved is not null) MessageBox.Show(this, moved.Message, "Vault moved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (copied is not null)
+            MessageBox.Show(this, copied.Message + (useCopy ? "" : "\n\nTo open the backup later, use Manage vaults → Add vault with the same location and master password."),
+                useCopy ? "Vault copied" : "Backup saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void OnKey(object? sender, KeyEventArgs e)

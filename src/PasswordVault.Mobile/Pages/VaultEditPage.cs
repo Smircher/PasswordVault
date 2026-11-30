@@ -4,17 +4,17 @@ using PasswordVault.Mobile.Services;
 
 namespace PasswordVault.Mobile.Pages;
 
-public enum VaultEditMode { Add, Edit, Move }
+public enum VaultEditMode { Add, Edit, Copy }
 
 /// <summary>
-/// Add a vault (new, or one that already exists in the cloud), rename/remove one, or pick where to move one.
-/// A vault's location never changes in place: use Move (copies and verifies) or remove and add it again.
+/// Add a vault (new, or one that already exists in the cloud), rename/remove one, or pick where to copy one.
+/// A vault's location never changes in place: use Copy (copies, verifies, optionally switches) or remove and add it again.
 /// </summary>
 public sealed class VaultEditPage : ContentPage
 {
     private readonly VaultEditMode _mode;
     private readonly VaultProfile _vault;
-    private readonly Func<VaultProfile, Task> _onDone;
+    private readonly Func<VaultProfile, bool, Task> _onDone;   // (vault, useCopy) – useCopy only matters for Copy
 
     private readonly Entry _name = Ui.Field("Vault name");
     private readonly Picker _storage = new() { Title = "Storage" };
@@ -25,11 +25,11 @@ public sealed class VaultEditPage : ContentPage
     private readonly ActivityIndicator _busy = new() { Color = Ui.Accent };
     private List<(string Label, StorageAccount? Account)> _options = new();
 
-    public VaultEditPage(VaultEditMode mode, VaultProfile? existing, Func<VaultProfile, Task> onDone)
+    public VaultEditPage(VaultEditMode mode, VaultProfile? existing, Func<VaultProfile, bool, Task> onDone)
     {
         _mode = mode; _onDone = onDone;
         _vault = existing?.Clone() ?? new VaultProfile { Name = Profiles.Store.SuggestVaultName() };
-        Title = mode switch { VaultEditMode.Add => "Add vault", VaultEditMode.Move => $"Move \"{_vault.Name}\"", _ => _vault.Name };
+        Title = mode switch { VaultEditMode.Add => "Add vault", VaultEditMode.Copy => $"Copy \"{_vault.Name}\"", _ => _vault.Name };
         _name.Text = _vault.Name;
         _storage.SelectedIndexChanged += (_, _) => ShowLocationFields();
 
@@ -46,21 +46,21 @@ public sealed class VaultEditPage : ContentPage
                 views.Add(Ui.Primary("Add vault", AddAsync));
                 break;
 
-            case VaultEditMode.Move:
-                views.Add(Ui.Help($"Currently in: {_vault.Location}\n\nThe vault is copied to the new place and checked; then the app uses the new copy. " +
-                                  "The original file is left where it is as a backup – delete it yourself once you're happy."));
-                views.Add(Ui.Caption("Move to")); views.Add(_storage);
+            case VaultEditMode.Copy:
+                views.Add(Ui.Help($"Currently in: {_vault.Location}\n\nThe vault is copied to the new place and checked. You then choose whether " +
+                                  "to use the copy from now on, or keep it only as a backup. Either way the original file stays where it is."));
+                views.Add(Ui.Caption("Copy to")); views.Add(_storage);
                 views.Add(Ui.Secondary("Connect another account", ConnectAccountAsync));
                 views.Add(_locationFields);
                 views.Add(_busy); views.Add(_status);
-                views.Add(Ui.Primary("Move vault here", MoveAsync));
+                views.Add(Ui.Primary("Copy vault here", CopyAsync));
                 break;
 
             case VaultEditMode.Edit:
                 views.Add(Ui.Caption("Name")); views.Add(_name);
                 views.Add(Ui.Caption("Stored in"));
                 views.Add(new Label { Text = _vault.Location, FontSize = 14 });
-                views.Add(Ui.Help("To store it somewhere else, unlock it and use Move vault in its menu."));
+                views.Add(Ui.Help("To store it somewhere else, unlock it and use \"Copy vault to another storage\" in its menu."));
                 views.Add(_status);
                 views.Add(Ui.Primary("Save name", RenameAsync));
                 views.Add(Ui.Secondary("Remove from this phone", RemoveAsync));
@@ -125,7 +125,7 @@ public sealed class VaultEditPage : ContentPage
         v.DropboxPath = T(_dbxPath) is { Length: > 0 } d ? d : "/vault.pwv";
         v.GoogleFileName = T(_gFile) is { Length: > 0 } g ? g : "vault.pwv";
         v.LocalPath = v.Kind != ProviderKind.LocalFile ? ""
-            : _mode == VaultEditMode.Move ? Profiles.NewLocalPath($"{v.Id}-moved-{DateTime.Now:yyyyMMdd-HHmmss}")
+            : _mode == VaultEditMode.Copy ? Profiles.NewLocalPath($"{v.Id}-copy-{DateTime.Now:yyyyMMdd-HHmmss}")
             : Profiles.NewLocalPath(v.Id);
         return v;
     }
@@ -154,19 +154,21 @@ public sealed class VaultEditPage : ContentPage
         Profiles.Store.Vaults.Add(ok.Profile);
         Profiles.Store.LastVaultId = ok.Profile.Id;
         Profiles.Save();
-        await _onDone(ok.Profile);
+        await _onDone(ok.Profile, false);
     });
 
-    private async Task MoveAsync() => await Busy(async () =>
+    private async Task CopyAsync() => await Busy(async () =>
     {
         var target = Candidate();
         target.Name = _vault.Name;
         if (target.LocationKey(Profiles.Store) == _vault.LocationKey(Profiles.Store)) { _status.Text = "That's where the vault already is."; return; }
         if (await CheckLocationAsync(target) is not { } ok) return;
         if (ok.Exists) { _status.Text = "There is already a vault file there. Choose another file name or path."; return; }
-        if (!await DisplayAlertAsync("Move vault", $"Copy \"{_vault.Name}\" to {target.Location} and use it from now on?\n\nThe original stays at {_vault.Location} as a backup.",
-                "Move", "Cancel")) { _status.Text = ""; return; }
-        await _onDone(target);
+        const string useIt = "Copy and use the copy from now on", backupOnly = "Copy as a backup only";
+        var choice = await DisplayActionSheetAsync($"Copy \"{_vault.Name}\" to {target.Location}. The original stays where it is.",
+            "Cancel", null, useIt, backupOnly);
+        if (choice != useIt && choice != backupOnly) { _status.Text = ""; return; }
+        await _onDone(target, choice == useIt);
     });
 
     private async Task RenameAsync()
@@ -174,7 +176,7 @@ public sealed class VaultEditPage : ContentPage
         var name = _name.Text?.Trim() ?? "";
         if (name == "") { _status.Text = "Give the vault a name."; return; }
         if (Profiles.Store.Vault(_vault.Id) is { } stored) { stored.Name = name; Profiles.Save(); }
-        await _onDone(_vault);
+        await _onDone(_vault, false);
     }
 
     private async Task RemoveAsync()
@@ -182,7 +184,7 @@ public sealed class VaultEditPage : ContentPage
         if (!await DisplayAlertAsync("Remove vault", $"Remove \"{_vault.Name}\" from this phone?\n\nThe vault file itself is NOT deleted from {_vault.Location}; you can add it again later.",
                 "Remove", "Cancel")) return;
         if (Profiles.Store.Vault(_vault.Id) is { } stored) await Profiles.RemoveVaultAsync(stored);
-        await _onDone(_vault);
+        await _onDone(_vault, false);
     }
 
     private async Task ConnectAccountAsync()

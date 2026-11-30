@@ -72,11 +72,12 @@ public sealed class VaultSession : IDisposable
         }, ct);
 
     /// <summary>
-    /// Copies the vault to <paramref name="target"/>, reads the copy back and decrypts it to prove it is intact,
-    /// then makes the target this session's storage. The original file is left untouched as a backup.
-    /// Refuses to overwrite an existing file at the target.
+    /// Copies the vault to <paramref name="target"/> and reads the copy back, decrypting it to prove it is intact.
+    /// <paramref name="useCopy"/> true: from now on this vault is used from the target (the original file is left
+    /// untouched). False: the copy is only a backup snapshot and the vault keeps being used from where it is.
+    /// Never overwrites an existing file at the target.
     /// </summary>
-    public async Task<SyncResult> MoveToAsync(IVaultStorage target, CancellationToken ct = default)
+    public async Task<SyncResult> CopyToAsync(IVaultStorage target, bool useCopy, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var blob = VaultCrypto.Encrypt(Data, _key, _kdf);
@@ -87,22 +88,25 @@ public sealed class VaultSession : IDisposable
         }
 
         var check = await target.DownloadAsync(ct)
-                    ?? throw new StorageException("The copy could not be read back from the new storage, so the vault was not moved.");
+                    ?? throw new StorageException("The copy could not be read back from the new storage, so nothing was changed.");
         VaultData copy;
         try { copy = VaultCrypto.Decrypt(check.Data, _key); }
         catch (Exception ex) when (ex is VaultAuthenticationException or VaultFormatException)
         {
-            throw new StorageException("The copy at the new location is damaged, so the vault was not moved.", ex);
+            throw new StorageException("The copy at the new location is damaged, so nothing was changed.", ex);
         }
         if (copy.Entries.Count != Data.Entries.Count)
-            throw new StorageException("The copy at the new location does not match, so the vault was not moved.");
+            throw new StorageException("The copy at the new location does not match, so nothing was changed.");
 
         var from = _storage.DisplayName;
+        if (!useCopy)
+            return new SyncResult(SyncState.Synced, $"Backup copy saved to {target.DisplayName}. You're still using the vault at {from}.");
+
         _storage = target;
         _revision = check.Revision;
         _pendingUpload = false;
         WriteCache(check.Data);
-        return new SyncResult(SyncState.Synced, $"Moved to {target.DisplayName}. The original at {from} was kept as a backup.");
+        return new SyncResult(SyncState.Synced, $"Copied to {target.DisplayName} and now using it. The original at {from} was left as it was.");
     }
 
     /// <summary>A copy of the vault key, for quick unlock to wrap with a hardware-bound key. Caller must wipe it.</summary>

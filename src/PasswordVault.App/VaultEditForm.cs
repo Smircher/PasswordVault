@@ -3,11 +3,11 @@ using PasswordVault.Core.Storage;
 
 namespace PasswordVault.App;
 
-internal enum VaultEditMode { Add, Edit, Move }
+internal enum VaultEditMode { Add, Edit, Copy }
 
 /// <summary>
-/// Add a vault (new, or one that already exists in storage), rename/remove one, or choose where to move one.
-/// A vault's location never changes in place: Move copies and verifies; otherwise remove and add it again.
+/// Add a vault (new, or one that already exists in storage), rename/remove one, or choose where to copy one.
+/// A vault's location never changes in place: Copy copies, verifies and optionally switches; otherwise remove and add it again.
 /// </summary>
 internal sealed class VaultEditForm : Form
 {
@@ -21,9 +21,12 @@ internal sealed class VaultEditForm : Form
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(12, 4, 12, 4), ForeColor = Color.DimGray };
     private List<StorageAccount?> _options = new();
 
-    /// <summary>Add: the new vault. Move: a profile carrying the chosen destination. Edit: the vault (possibly removed).</summary>
+    /// <summary>Add: the new vault. Copy: a profile carrying the chosen destination. Edit: the vault (possibly removed).</summary>
     public VaultProfile Result { get; private set; }
     public bool Removed { get; private set; }
+
+    /// <summary>Copy: true = use the copy from now on; false = keep it as a backup only.</summary>
+    public bool UseCopy { get; private set; }
 
     public VaultEditForm(AppSettings settings, VaultEditMode mode, VaultProfile? existing)
     {
@@ -31,7 +34,7 @@ internal sealed class VaultEditForm : Form
         _vault = existing?.Clone() ?? new VaultProfile { Name = settings.Profiles.SuggestVaultName() };
         Result = _vault;
         var host = GuidePanel.ScrollingDialog(this,
-            mode switch { VaultEditMode.Add => "Add vault", VaultEditMode.Move => $"Move \"{_vault.Name}\"", _ => _vault.Name }, height: 640);
+            mode switch { VaultEditMode.Add => "Add vault", VaultEditMode.Copy => $"Copy \"{_vault.Name}\"", _ => _vault.Name }, height: 640);
 
         _name.Text = _vault.Name;
         _ghPath.Text = "vault.pwv"; _ghBranch.Text = "main"; _dbxPath.Text = "/vault.pwv"; _gFile.Text = "vault.pwv";
@@ -50,16 +53,16 @@ internal sealed class VaultEditForm : Form
                 g.Controls.Add(Ui.Button("Connect account…", (_, _) => ConnectAccount()));
                 primary = Ui.Button("Add vault", async (_, _) => await AddAsync());
                 break;
-            case VaultEditMode.Move:
-                GuidePanel.Note(g, $"Currently in: {_vault.Location}\n\nThe vault is copied to the new place and checked; then the app uses the new copy. " +
-                                   "The original file is left where it is as a backup – delete it yourself once you're happy.", 0);
-                Ui.Row(g, "Move to:", _storage);
+            case VaultEditMode.Copy:
+                GuidePanel.Note(g, $"Currently in: {_vault.Location}\n\nThe vault is copied to the new place and checked. You then choose whether to use " +
+                                   "the copy from now on, or keep it only as a backup. Either way the original file stays where it is.", 0);
+                Ui.Row(g, "Copy to:", _storage);
                 g.Controls.Add(Ui.Button("Connect account…", (_, _) => ConnectAccount()));
-                primary = Ui.Button("Move vault here", async (_, _) => await MoveAsync());
+                primary = Ui.Button("Copy vault here", async (_, _) => await CopyAsync());
                 break;
             default:
                 Ui.Row(g, "Name:", _name, 2);
-                GuidePanel.Note(g, $"Stored in: {_vault.Location}\n\nTo store it somewhere else, unlock it and use Vault ▾ → Move vault to another storage.");
+                GuidePanel.Note(g, $"Stored in: {_vault.Location}\n\nTo store it somewhere else, unlock it and use Vault ▾ → Copy vault to another storage.");
                 primary = Ui.Button("Save name", (_, _) => Rename());
                 break;
         }
@@ -174,15 +177,27 @@ internal sealed class VaultEditForm : Form
         DialogResult = DialogResult.OK;
     });
 
-    private async Task MoveAsync() => await Busy(async () =>
+    private async Task CopyAsync() => await Busy(async () =>
     {
         var target = Candidate();
         target.Name = _vault.Name;
         if (target.LocationKey(_settings.Profiles) == _vault.LocationKey(_settings.Profiles)) { _status.Text = "That's where the vault already is."; return; }
         if (await CheckAsync(target) is not { } ok) return;
         if (ok.Exists) { _status.Text = "There is already a vault file there. Choose another file name or path."; return; }
-        if (MessageBox.Show(this, $"Copy \"{_vault.Name}\" to {target.Location} and use it from now on?\n\nThe original stays at {_vault.Location} as a backup.",
-                "Move vault", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        var useIt = new TaskDialogCommandLinkButton("Copy and use the copy from now on",
+            "The vault is used from the new place; the original file stays where it is.");
+        var backup = new TaskDialogCommandLinkButton("Copy as a backup only",
+            "Keep using the vault where it is now; the copy is a snapshot you can open later with Add vault.");
+        var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
+        {
+            Caption = "Copy vault",
+            Heading = $"Copy \"{_vault.Name}\" to {target.Location}",
+            Text = $"The original at {_vault.Location} is not changed.",
+            Icon = TaskDialogIcon.Information,
+            Buttons = { useIt, backup, TaskDialogButton.Cancel },
+        });
+        if (choice != useIt && choice != backup) return;
+        UseCopy = choice == useIt;
         Result = target;
         DialogResult = DialogResult.OK;
     });

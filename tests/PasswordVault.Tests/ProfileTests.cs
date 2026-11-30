@@ -86,7 +86,7 @@ public sealed class ProfileTests : IDisposable
     }
 
     [Fact]
-    public async Task MoveTo_CopiesVerifiesAndSwitches_KeepingOriginal()
+    public async Task CopyTo_UseCopy_VerifiesAndSwitches_KeepingOriginal()
     {
         var from = new FakeCloud();
         var to = new FakeCloud();
@@ -97,7 +97,7 @@ public sealed class ProfileTests : IDisposable
         var originalBytes = from.Data!.ToArray();
         var salt = s.KeySalt;
 
-        var r = await s.MoveToAsync(to);
+        var r = await s.CopyToAsync(to, useCopy: true);
         Assert.Equal(SyncState.Synced, r.State);
         Assert.Same(to, s.Storage);
         Assert.Equal(originalBytes, from.Data);           // original untouched (backup)
@@ -113,12 +113,34 @@ public sealed class ProfileTests : IDisposable
     }
 
     [Fact]
-    public async Task MoveTo_RefusesToOverwriteExistingVault()
+    public async Task CopyTo_AsBackup_KeepsUsingOriginal()
+    {
+        var from = new FakeCloud();
+        var backup = new FakeCloud();
+        using var s = await VaultSession.CreateAsync(from, Path.Combine(_dir, "v.json"), Pw);
+        s.Data.Entries.Add(new VaultEntry { Title = "snapshot" });
+        await s.SaveAsync();
+
+        var r = await s.CopyToAsync(backup, useCopy: false);
+        Assert.Contains("Backup copy", r.Message);
+        Assert.Same(from, s.Storage);                     // still using the original
+        var snapshot = backup.Data!.ToArray();
+
+        s.Data.Entries.Add(new VaultEntry { Title = "later" });
+        await s.SaveAsync();
+        Assert.Equal(snapshot, backup.Data);              // backup is a snapshot; later edits go to the original
+        var (b, _) = await VaultSession.OpenAsync(backup, Path.Combine(_dir, "b.json"), Pw);
+        Assert.Equal("snapshot", Assert.Single(b.Data.Live).Title);   // and it opens with the same password
+        b.Dispose();
+    }
+
+    [Fact]
+    public async Task CopyTo_RefusesToOverwriteExistingVault()
     {
         var from = new FakeCloud();
         var to = new FakeCloud { Data = "someone else's vault"u8.ToArray(), Rev = 7 };
         using var s = await VaultSession.CreateAsync(from, Path.Combine(_dir, "v.json"), Pw);
-        var ex = await Assert.ThrowsAsync<StorageException>(() => s.MoveToAsync(to));
+        var ex = await Assert.ThrowsAsync<StorageException>(() => s.CopyToAsync(to, useCopy: true));
         Assert.Contains("already a vault file", ex.Message);
         Assert.Same(from, s.Storage);
         Assert.Equal("someone else's vault", System.Text.Encoding.UTF8.GetString(to.Data!));

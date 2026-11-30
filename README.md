@@ -10,7 +10,7 @@ A password and secret manager for **Windows and Android**. It stores your vault 
 - Password generator (cryptographically random, configurable length/symbols) and a strength meter
 - Sync with GitHub or Dropbox (Google Drive is hidden for now, see below). Edits made on two computers are **merged per entry** (newest edit wins, deletions sync too)
 - **Multiple vaults** – as many as you like, on any mix of storage, including several on one account or in one repository. Each has its own master password.
-- **Move a vault** to another storage (e.g. GitHub → Dropbox): copied, verified, then switched over; the original is kept as a backup
+- **Copy a vault** to another storage (e.g. GitHub → Dropbox): copied and verified, then either used from there from now on or kept as a backup. The original is never changed
 - Works offline from an encrypted local copy, and uploads pending changes when you're back online
 - Copied secrets are kept out of Windows clipboard history and cloud clipboard, and are cleared after 20 s
 - Auto-lock after 5 minutes of inactivity and when Windows is locked
@@ -70,7 +70,7 @@ The app separates **accounts** from **vaults**:
 
 - **Connect an account once** – *Manage vaults → Connect account*. The account is saved as soon as the connection succeeds.
 - **Add any number of vaults** on it – *Manage vaults → Add vault*: pick the account and a location (repository + file path, Dropbox path, or Drive file name). Use a different path or file name for each vault. To open a vault you made on another device, add it with the same account type and location.
-- **Move a vault** – unlock it, then *Vault ▾ → Move vault to another storage…* (Windows) or *⋮ → Move vault to another storage…* (Android). The vault is copied to the new place, read back and decrypted to prove the copy is good, and only then used from there. The original file is left untouched as a backup; delete it yourself when you're happy.
+- **Copy a vault** – unlock it, then *Vault ▾ → Copy vault to another storage…* (Windows) or *⋮ → Copy vault to another storage…* (Android). The vault is copied to the new place and read back and decrypted to prove the copy is good. You then choose **Copy and use the copy from now on** (the app switches to the new place) or **Copy as a backup only** (you keep using the vault where it is; open the backup later with *Add vault*, same location and master password). The original file is never changed or deleted.
 - Removing a vault or account from a device never deletes anything from the cloud.
 
 Version 0.1.0 settings are upgraded automatically into one account plus a vault called "My vault" – nothing to do.
@@ -136,7 +136,7 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 
 | Area | Tested |
 |---|---|
-| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (51) |
+| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (52) |
 | GitHub / Dropbox adapters | Against simulated HTTP responses only |
 | Windows app | Run by hand: create, unlock, wrong password, add entry |
 | Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock, light and dark theme |
@@ -147,9 +147,9 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 | Fingerprint unlock on a real phone | Works on a Galaxy S25 Ultra |
 | GitHub storage with a real account | Works (tested on Android) |
 | Dropbox with a real account | Works: connecting and creating a vault tested on a real phone. Connecting now asks Dropbox for the file permissions and refuses a connection without them, explaining the fix |
-| Multiple vaults, switching, moving a vault, upgrade from 0.1.0 | Android emulator and Windows (vaults stored on the device); move logic also covered by automated tests. Upgrade also run on a real phone |
+| Multiple vaults, switching, copying a vault (switch over), upgrade from 0.1.0 | Android emulator and Windows (vaults stored on the device); copy logic, including backup-only, also covered by automated tests. Upgrade also run on a real phone |
 | Fingerprint prompt only on app start / auto-lock / choosing a vault (not after Lock or Switch vault) | Android emulator |
-| Moving a vault between real cloud accounts | **Not yet** |
+| Copying a vault between real cloud accounts; backup-only copy in the apps | **Not yet** |
 | Google Drive | Hidden for now – setup too complex |
 
 This project has **not** had an independent security audit. Review the code before trusting it with important secrets.

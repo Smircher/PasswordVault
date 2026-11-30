@@ -30,7 +30,7 @@ public sealed class VaultPage : ContentPage
         ToolbarItems.Add(new ToolbarItem("Change master password", null, async () => await ChangeMasterAsync()) { Order = ToolbarItemOrder.Secondary });
         if (BiometricUnlock.IsAvailable)
             ToolbarItems.Add(new ToolbarItem("Fingerprint unlock…", null, async () => await ToggleBiometricAsync()) { Order = ToolbarItemOrder.Secondary });
-        ToolbarItems.Add(new ToolbarItem("Move vault to another storage…", null, async () => await MoveAsync()) { Order = ToolbarItemOrder.Secondary });
+        ToolbarItems.Add(new ToolbarItem("Copy vault to another storage…", null, async () => await CopyAsync()) { Order = ToolbarItemOrder.Secondary });
         ToolbarItems.Add(new ToolbarItem("Switch vault", null, App.Lock) { Order = ToolbarItemOrder.Secondary });
 
         _list.ItemTemplate = new DataTemplate(() =>
@@ -182,29 +182,36 @@ public sealed class VaultPage : ContentPage
         }
     }
 
-    /// <summary>Copy the vault to another storage, verify it, then use it from there. The original stays as a backup.</summary>
-    private Task MoveAsync() =>
-        Navigation.PushAsync(new VaultEditPage(VaultEditMode.Move, _vault, async target =>
+    /// <summary>
+    /// Copy the vault to another storage and verify the copy; then either use the copy from now on, or keep it as a
+    /// backup only. The original file is never touched.
+    /// </summary>
+    private Task CopyAsync() =>
+        Navigation.PushAsync(new VaultEditPage(VaultEditMode.Copy, _vault, async (target, useCopy) =>
         {
             var (storage, error) = await StorageFactory.CreateAsync(target, Profiles.Store, Profiles.Secrets);
-            if (storage is null) { await DisplayAlertAsync("Move vault", error ?? "Storage unavailable.", "OK"); return; }
+            if (storage is null) { await DisplayAlertAsync("Copy vault", error ?? "Storage unavailable.", "OK"); return; }
             if (Busy) return;
             Busy = true;
-            _status.Text = "Moving vault…";
+            _status.Text = "Copying vault…";
             try
             {
                 if (target.Kind == ProviderKind.LocalFile) Directory.CreateDirectory(Path.GetDirectoryName(target.LocalPath)!);
-                var result = await _session.MoveToAsync(storage);
-                _vault.SetLocationFrom(target);       // same vault id: offline copy and fingerprint unlock carry over
-                if (Profiles.Store.Vault(_vault.Id) is { } stored && !ReferenceEquals(stored, _vault)) stored.SetLocationFrom(target);
-                Profiles.Save();
+                var result = await _session.CopyToAsync(storage, useCopy);
+                if (useCopy)
+                {
+                    _vault.SetLocationFrom(target);       // same vault id: offline copy and fingerprint unlock carry over
+                    if (Profiles.Store.Vault(_vault.Id) is { } stored && !ReferenceEquals(stored, _vault)) stored.SetLocationFrom(target);
+                    Profiles.Save();
+                }
                 await Navigation.PopAsync();
                 ShowResult(result);
-                await DisplayAlertAsync("Vault moved", result.Message, "OK");
+                await DisplayAlertAsync(useCopy ? "Vault copied" : "Backup saved", result.Message +
+                    (useCopy ? "" : "\n\nTo open the backup later, use Manage vaults → Add vault with the same location and master password."), "OK");
             }
             catch (Exception ex)
             {
-                _status.Text = "Not moved – the vault is still where it was.";
+                _status.Text = "Not copied – nothing was changed.";
                 await Ui.Error(this, ex);
             }
             finally

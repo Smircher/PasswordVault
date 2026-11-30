@@ -31,7 +31,7 @@ public sealed class ManagePage : ContentPage
     {
         _vaults.Clear();
         foreach (var v in Profiles.Store.Vaults)
-            _vaults.Add(Row(v.Name, v.Location, () => Navigation.PushAsync(new VaultEditPage(VaultEditMode.Edit, v, async _ =>
+            _vaults.Add(Row(v.Name, v.Location, () => Navigation.PushAsync(new VaultEditPage(VaultEditMode.Edit, v, async (_, _) =>
             {
                 await Navigation.PopAsync();
                 Refresh();
@@ -63,7 +63,7 @@ public sealed class ManagePage : ContentPage
     }
 
     private Task AddVaultAsync() =>
-        Navigation.PushAsync(new VaultEditPage(VaultEditMode.Add, null, async v =>
+        Navigation.PushAsync(new VaultEditPage(VaultEditMode.Add, null, async (v, _) =>
         {
             await Navigation.PopAsync();
             await _onVaultChosen(v);   // go straight to unlocking / creating it

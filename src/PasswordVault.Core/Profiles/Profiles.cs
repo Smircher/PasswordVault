@@ -78,7 +78,7 @@ public sealed class VaultProfile
 
     public VaultProfile Clone() => (VaultProfile)MemberwiseClone();
 
-    /// <summary>Copies only the location (not id/name) from another profile, for "move to another storage".</summary>
+    /// <summary>Copies only the location (not id/name) from another profile, for "copy vault to another storage".</summary>
     public void SetLocationFrom(VaultProfile other)
     {
         Kind = other.Kind; AccountId = other.AccountId;
