@@ -155,6 +155,18 @@ src/PasswordVault.Mobile   Android app (.NET MAUI), Keystore-protected settings
 tests/PasswordVault.Tests  crypto, tamper detection, merge, multi-device sync, offline, provider HTTP stubs
 ```
 
+## Disclaimer
+
+**Use Password Vault at your own risk.** By using it you accept the following:
+
+- **No warranty.** The software is provided "as is", without warranty of any kind, as stated in the [MIT license](LICENSE). It has not been independently security-audited.
+- **Third-party storage.** GitHub, Dropbox and Google Drive are operated by their own companies. The authors of Password Vault do not run, control or have any affiliation with them, and are not responsible for their security, availability, data breaches, account suspensions, policy changes or loss of data stored with them.
+- **Your responsibility.** You are responsible for choosing a strong master password, for keeping it secret, for securing your storage accounts and access tokens, and for the security of the devices you use Password Vault on. Encryption protects the vault only as well as the master password does: anyone who obtains the vault file can try to guess it offline.
+- **No recovery.** If you forget your master password, your vault cannot be recovered by anyone. Keep your own backups.
+- **No liability.** To the maximum extent permitted by applicable law, the authors and contributors are not liable for any damages or losses of any kind, including leaked, stolen, exposed or lost passwords or other secrets, unauthorised access to your accounts, or loss of data, whether caused by the software, a storage provider, your devices or anyone else.
+
+GitHub, Dropbox and Google Drive are trademarks of their respective owners. Password Vault is not endorsed by or affiliated with them.
+
 ## License
 
 [MIT](LICENSE). The bundled Open Sans fonts (Android app) are under the SIL Open Font License.

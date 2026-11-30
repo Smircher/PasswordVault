@@ -40,6 +40,7 @@ public sealed class StoragePage : ContentPage
             Ui.Caption("Store vault in"), _kind,
             _fields,
             _busy, _status,
+            new Label { Text = SetupGuides.Disclaimer, FontSize = 12, Margin = new Thickness(0, 16, 0, 0) }.Fg(Ui.Muted),
             Ui.Primary("Save", SaveAsync));
         ShowFields();
     }

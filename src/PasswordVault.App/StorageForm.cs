@@ -65,6 +65,15 @@ internal sealed class StorageForm : Form
         Controls.Add(_host);
         Controls.Add(top);
         Controls.Add(_status);
+        // A bottom-docked label does not auto-size its height, so measure the wrapped text for the window width.
+        var noticeFont = new Font(Ui.Base.FontFamily, 8.25f);
+        var noticeHeight = TextRenderer.MeasureText(SetupGuides.Disclaimer, noticeFont, new Size(ClientSize.Width - 24, 0),
+            TextFormatFlags.WordBreak).Height + 10;
+        Controls.Add(new Label
+        {
+            Text = SetupGuides.Disclaimer, Dock = DockStyle.Bottom, Height = noticeHeight,
+            ForeColor = Color.DimGray, Font = noticeFont, Padding = new Padding(12, 6, 12, 0),
+        });
         Controls.Add(Ui.Buttons(cancel, save));
         ShowPanel();
     }

@@ -11,6 +11,12 @@ public sealed record SetupGuide(string Intro, IReadOnlyList<SetupStep> Steps, st
 /// </summary>
 public static class SetupGuides
 {
+    /// <summary>Short notice shown where the user picks storage. The full text is the README's Disclaimer section.</summary>
+    public const string Disclaimer =
+        "Password Vault is provided as is, without warranty. GitHub, Dropbox and Google Drive are run by other companies " +
+        "that the authors do not control. You are responsible for your master password, your storage accounts and your devices. " +
+        "The authors are not liable for leaked, stolen or lost passwords or data.";
+
     public static readonly SetupGuide GitHub = new(
         "Takes about 3 minutes. You need a GitHub account.",
         [
