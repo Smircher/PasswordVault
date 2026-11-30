@@ -197,6 +197,10 @@ src/PasswordVault.Mobile   Android app (.NET MAUI), Keystore-protected settings
 tests/PasswordVault.Tests  crypto, tamper detection, merge, multi-device sync, offline, provider HTTP stubs
 ```
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## Disclaimer
 
 **Use Password Vault at your own risk.** By using it you accept the following:
