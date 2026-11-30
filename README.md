@@ -1,0 +1,144 @@
+# Password Vault
+
+A password and secret manager for **Windows and Android**. It stores your vault in **GitHub, Dropbox or Google Drive**, or in a local file. Everything is encrypted on your computer before upload, so the cloud provider only ever holds an encrypted blob (zero-knowledge).
+
+## Features
+
+- Entries with title, username, password, URL, category and notes, plus search
+- Password generator (cryptographically random, configurable length/symbols) and a strength meter
+- Sync with GitHub, Dropbox or Google Drive. Edits made on two computers are **merged per entry** (newest edit wins, deletions sync too)
+- Works offline from an encrypted local copy, and uploads pending changes when you're back online
+- Copied secrets are kept out of Windows clipboard history and cloud clipboard, and are cleared after 20 s
+- Auto-lock after 5 minutes of inactivity and when Windows is locked
+- You can change the master password. Other devices are asked for the new one, and their unsynced edits are kept
+
+## Security design
+
+| Piece | Choice |
+|---|---|
+| Key derivation | **Argon2id**, 64 MiB memory, 3 passes, 4 lanes, 16-byte random salt |
+| Encryption | **AES-256-GCM** with a fresh 96-bit nonce on every save |
+| Integrity | The KDF parameters and format header are authenticated as GCM associated data, so tampering or a parameter downgrade fails to decrypt. Out-of-range parameters are refused before use. |
+| Master password | Never stored or sent anywhere. Only the derived key is kept in memory, and it is wiped on lock. |
+| Cloud credentials | Stored in `%APPDATA%\PasswordVault\settings.json`, encrypted with Windows DPAPI for your Windows account. They give access to the *encrypted* file only. |
+| Offline copy | `%LOCALAPPDATA%\PasswordVault\cache\` contains only ciphertext |
+| Provider scope | GitHub: fine-grained token for one repo · Dropbox: "App folder" access · Google: `drive.file` (sees only files this app created) |
+
+**Limits you should know about**
+- If you forget the master password, the vault cannot be recovered. That is by design.
+- The strength of the whole system rests on the master password. Anyone who gets the vault file can try to guess it offline, and Argon2id makes each guess slow. Use 4–6 random words or 16+ random characters.
+- .NET strings can't be reliably wiped from memory, so decrypted entries stay in process memory while the vault is unlocked. Malware running as you can read them. No password manager defends against a compromised machine.
+- Google Drive has no atomic "write only if unchanged", so the version is checked right before upload. Two devices saving in the same split second could still race, which is very unlikely.
+
+## Build & run
+
+Requires the .NET 10 SDK.
+
+```powershell
+dotnet test
+```
+
+```powershell
+dotnet run --project src/PasswordVault.App
+```
+
+To make a single standalone `.exe` (no .NET install needed on the target PC, ~110 MB) in `publish\`:
+
+```powershell
+dotnet publish src/PasswordVault.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+Set the environment variable `PASSWORDVAULT_HOME` to a folder to keep settings and the offline cache there instead of in your profile (portable use / testing).
+
+## Connecting a cloud provider
+
+On first launch the app asks where to store the vault. You can change this later under **Storage…** or **Vault ▾ → Storage settings**.
+
+### GitHub (simplest)
+1. Create a **private** repository, e.g. `my-vault`. The app warns you if it's public.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new): *Only select repositories* → `my-vault`, *Repository permissions → Contents: Read and write*. Give it an expiry you're comfortable with.
+3. In the app, enter the owner, repository, file path (default `vault.pwv`), branch and the token.
+
+Each save is a commit, so GitHub also gives you a version history of the encrypted file.
+
+### Dropbox
+1. [Create a Dropbox app](https://www.dropbox.com/developers/apps/create): *Scoped access* → *App folder*.
+2. Under **Permissions**, tick `files.content.read` and `files.content.write`, then click Submit.
+3. Copy the **App key** into Password Vault and click **Connect Dropbox…**. Approve access in the browser, then paste the code Dropbox shows. No app secret is needed (the app uses OAuth PKCE).
+
+### Google Drive
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Drive API**.
+2. Under **OAuth consent screen**, set it up as *External*, add the scope `.../auth/drive.file`, and **publish the app** (set it to *In production*). `drive.file` is a non-sensitive scope, so Google doesn't require verification. Apps left in *Testing* get refresh tokens that **expire after 7 days**.
+3. Under **Credentials**, create an **OAuth client ID** of type **Desktop app**.
+4. Enter the client ID and secret in Password Vault and click **Connect Google Drive…**. Sign in in the browser, and the app receives the result on a temporary `127.0.0.1` port.
+
+## Android app
+
+The Android app (`src/PasswordVault.Mobile`, .NET MAUI) shares the same encryption, sync and cloud code with the PC app. **Point both at the same storage location** (same repository + path, same Dropbox app key + path, or same Google client + file name) and they share one vault, merging edits from either side.
+
+**Install on your phone**
+1. Copy `artifacts/android/PasswordVault-android-arm64.apk` to the phone, or run `adb install artifacts/android/PasswordVault-android-arm64.apk` with USB debugging on.
+2. Allow "Install unknown apps" for the app you open it with.
+3. Open Password Vault, choose the same storage as on your PC, and unlock with your master password.
+
+Use **Copy** on a row to copy the password, or tap an entry to view and edit it. Pull down to sync.
+
+**Phone-specific protections**
+- Cloud tokens are kept in Android SecureStorage, whose key lives in the Android Keystore.
+- The app locks after 30 s in the background and wipes the key from memory.
+- Screenshots, screen recording and the Recents thumbnail are blocked (release builds only, so debug builds can be screenshotted during development).
+- Copied passwords are flagged as sensitive, so Android 13+ hides them in the clipboard preview, and they are cleared after 20 s.
+- The app is excluded from Android cloud backup and device-to-device transfer.
+- Password fields turn off keyboard spell-check and prediction.
+
+**Build it yourself**
+
+```powershell
+dotnet build src/PasswordVault.Mobile -t:InstallAndroidDependencies -f net10.0-android "-p:AndroidSdkDirectory=$env:LOCALAPPDATA\Android\Sdk" -p:AcceptAndroidSDKLicenses=true
+```
+
+```powershell
+dotnet publish src/PasswordVault.Mobile -f net10.0-android -c Release -p:AndroidPackageFormat=apk -p:RuntimeIdentifier=android-arm64 "-p:AndroidSdkDirectory=$env:LOCALAPPDATA\Android\Sdk"
+```
+
+The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/android-arm64/publish/`. It is signed with the local *debug* key, which is fine for installing on your own phone. To publish on Google Play, or to make sure future updates install over it, create your own signing key and pass `-p:AndroidKeyStore=true -p:AndroidSigningKeyStore=… -p:AndroidSigningKeyAlias=…` (see Microsoft's ".NET MAUI Android publish" docs).
+
+**Notes**
+- Unlocking takes a few seconds on a phone. That's the deliberately slow Argon2id key derivation, using the same parameters as on the PC.
+- For **Google Drive** on the phone, the sign-in uses the same "Desktop app" OAuth client and a `127.0.0.1` redirect handled inside the app. This is the least-tested path (see *Status* below). GitHub and Dropbox use the same sign-in steps as on the PC.
+
+## Status
+
+| Area | Tested |
+|---|---|
+| Crypto, tamper detection, merge, multi-device sync, offline mode | Automated tests (33) |
+| GitHub / Dropbox adapters | Against simulated HTTP responses only |
+| Windows app | Run by hand: create, unlock, wrong password, add entry |
+| Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock |
+| PC ⇄ phone format | A vault created on Android decrypts with the PC code |
+| Real GitHub / Dropbox / Google accounts, real phone | **Not yet** |
+
+## Keyboard shortcuts (Windows)
+
+| Key | Action |
+|---|---|
+| Ctrl+F | Search (Enter / ↓ jumps to the first result) |
+| Ctrl+N | Add entry |
+| Enter | Edit selected |
+| Del | Delete selected |
+| Ctrl+C | Copy password |
+| Ctrl+B | Copy username |
+| F5 | Sync now |
+| Ctrl+L | Lock |
+
+## Project layout
+
+```
+src/PasswordVault.Core     crypto, vault format, merge, sync engine, storage providers (no UI)
+  Crypto/                  VaultCrypto (Argon2id + AES-GCM), PasswordGenerator
+  Storage/                 IVaultStorage, GitHub/Dropbox/GoogleDrive/LocalFile, OAuth helpers
+  Sync/                    VaultSession (unlock, save, conflict merge, offline), VaultMerger
+src/PasswordVault.App      Windows app (WinForms), DPAPI-protected settings
+src/PasswordVault.Mobile   Android app (.NET MAUI), Keystore-protected settings
+tests/PasswordVault.Tests  crypto, tamper detection, merge, multi-device sync, offline, provider HTTP stubs
+```

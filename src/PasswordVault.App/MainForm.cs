@@ -1,0 +1,299 @@
+using Microsoft.Win32;
+using PasswordVault.Core.Model;
+using PasswordVault.Core.Storage;
+using PasswordVault.Core.Sync;
+
+namespace PasswordVault.App;
+
+internal sealed class MainForm : Form
+{
+    private readonly VaultSession _session;
+    private readonly AppSettings _settings;
+    private readonly ActivityFilter _activity = new();
+    private readonly System.Windows.Forms.Timer _lockTimer = new() { Interval = 5000 };
+
+    private readonly TextBox _search = new() { Dock = DockStyle.Top, PlaceholderText = "Search (Ctrl+F)…" };
+    private readonly ListView _list = new()
+    {
+        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
+    };
+    private readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly ToolStripStatusLabel _count = new();
+    private readonly ToolStrip _tools = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 2, 6, 2) };
+    private bool _busy;
+    private bool _lockPending;
+
+    /// <summary>True when the window closed because of a lock (show the unlock screen again) rather than Quit.</summary>
+    public bool LockRequested { get; private set; }
+
+    public MainForm(VaultSession session, SyncResult openResult, AppSettings settings)
+    {
+        _session = session; _settings = settings;
+        Text = "Password Vault";
+        Font = Ui.Base;
+        Size = new Size(940, 600);
+        StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
+
+        _list.Columns.Add("Title", 220); _list.Columns.Add("Username", 200); _list.Columns.Add("URL", 240);
+        _list.Columns.Add("Category", 120); _list.Columns.Add("Modified", 130);
+        _list.DoubleClick += async (_, _) => await EditAsync();
+        _list.SelectedIndexChanged += (_, _) => UpdateButtons();
+        _search.TextChanged += (_, _) => Populate();
+
+        _tools.Items.AddRange([
+            Tool("➕ Add", async () => await AddAsync(), "Ctrl+N"),
+            Tool("✎ Edit", async () => await EditAsync(), "Enter", needsSelection: true),
+            Tool("🗑 Delete", async () => await DeleteAsync(), "Del", needsSelection: true),
+            new ToolStripSeparator(),
+            Tool("Copy username", () => CopyField(e => e.Username), "Ctrl+B", needsSelection: true),
+            Tool("Copy password", () => CopyField(e => e.Password), "Ctrl+C", needsSelection: true),
+            Tool("Open URL", OpenUrl, "", needsSelection: true),
+            new ToolStripSeparator(),
+            Tool("⟳ Sync", async () => await SyncAsync(), "F5"),
+        ]);
+        var menu = new ToolStripDropDownButton("Vault ▾") { Alignment = ToolStripItemAlignment.Right, ShowDropDownArrow = false };
+        menu.DropDownItems.Add("Change master password…", null, async (_, _) => await ChangeMasterAsync());
+        menu.DropDownItems.Add("Storage settings…", null, (_, _) => ChangeStorage());
+        menu.DropDownItems.Add(new ToolStripSeparator());
+        menu.DropDownItems.Add("Lock  (Ctrl+L)", null, (_, _) => Lock());
+        menu.DropDownItems.Add("Quit", null, (_, _) => Close());
+        _tools.Items.Add(menu);
+        _tools.Items.Add(new ToolStripButton("🔒 Lock", null, (_, _) => Lock()) { Alignment = ToolStripItemAlignment.Right });
+
+        var status = new StatusStrip();
+        status.Items.AddRange([_status, _count]);
+
+        Controls.Add(_list);
+        Controls.Add(_search);
+        Controls.Add(_tools);
+        Controls.Add(status);
+
+        KeyDown += OnKey;
+        Application.AddMessageFilter(_activity);
+        _lockTimer.Tick += (_, _) =>
+        {
+            if (_settings.AutoLockMinutes > 0 && DateTime.UtcNow - _activity.LastActivity > TimeSpan.FromMinutes(_settings.AutoLockMinutes))
+                Lock();
+        };
+        _lockTimer.Start();
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+
+        ShowResult(openResult);
+        Populate();
+    }
+
+    private ToolStripButton Tool(string text, Action action, string shortcut, bool needsSelection = false)
+    {
+        var b = new ToolStripButton(text) { ToolTipText = shortcut == "" ? text : $"{text} ({shortcut})", Tag = needsSelection };
+        b.Click += (_, _) => action();
+        return b;
+    }
+
+    private VaultEntry? Selected => _list.SelectedItems.Count == 1 ? (VaultEntry)_list.SelectedItems[0].Tag! : null;
+
+    private void Populate()
+    {
+        var keepId = Selected?.Id;
+        var q = _search.Text.Trim();
+        var items = _session.Data.Live
+            .Where(e => q == "" || Match(e.Title) || Match(e.Username) || Match(e.Url) || Match(e.Category) || Match(e.Notes))
+            .OrderBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase);
+
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        foreach (var e in items)
+        {
+            var item = new ListViewItem([e.Title, e.Username, e.Url, e.Category, e.ModifiedUtc.LocalDateTime.ToString("g")]) { Tag = e };
+            _list.Items.Add(item);
+            if (e.Id == keepId) item.Selected = true;
+        }
+        _list.EndUpdate();
+        _count.Text = $"{_list.Items.Count} of {_session.Data.Live.Count()} entries";
+        UpdateButtons();
+
+        bool Match(string s) => s.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    private void UpdateButtons()
+    {
+        foreach (ToolStripItem i in _tools.Items)
+            if (i.Tag is true) i.Enabled = !_busy && Selected is not null;
+            else if (i is ToolStripButton) i.Enabled = !_busy || i.Text == "🔒 Lock";
+    }
+
+    private async Task AddAsync()
+    {
+        using var f = new EntryForm(new VaultEntry(), Categories(), isNew: true);
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        _session.Data.Entries.Add(f.Entry);
+        await SaveAsync();
+    }
+
+    private async Task EditAsync()
+    {
+        if (Selected is not { } e) return;
+        using var f = new EntryForm(e, Categories(), isNew: false);
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        var i = _session.Data.Entries.FindIndex(x => x.Id == e.Id);
+        if (i >= 0) _session.Data.Entries[i] = f.Entry;
+        await SaveAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (Selected is not { } e) return;
+        if (MessageBox.Show(this, $"Delete \"{e.Title}\"? This is synced to all your devices.", "Delete entry",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        e.MarkDeleted();
+        await SaveAsync();
+    }
+
+    private void CopyField(Func<VaultEntry, string> field)
+    {
+        if (Selected is not { } e) return;
+        SecureClipboard.Copy(field(e), _settings.ClipboardClearSeconds);
+        _status.Text = $"Copied – clipboard clears in {_settings.ClipboardClearSeconds}s.";
+    }
+
+    private void OpenUrl()
+    {
+        if (Selected is not { } e || e.Url == "") return;
+        var url = e.Url.Contains("://") ? e.Url : "https://" + e.Url;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") Ui.OpenBrowser(u.AbsoluteUri);
+        else MessageBox.Show(this, "Only http and https links are opened.");
+    }
+
+    private IEnumerable<string> Categories() => _session.Data.Live.Select(e => e.Category);
+
+    private Task SaveAsync() => RunAsync(() => _session.SaveAsync());
+    private Task SyncAsync() => RunAsync(() => _session.RefreshAsync());
+
+    /// <summary>Runs one sync operation at a time with the UI disabled, and handles every sync outcome.</summary>
+    private async Task RunAsync(Func<Task<SyncResult>> op)
+    {
+        if (_busy) return;
+        _busy = true; _list.Enabled = false; UpdateButtons();
+        _status.Text = "Syncing…";
+        try
+        {
+            ShowResult(await op());
+        }
+        catch (MasterPasswordChangedException ex)
+        {
+            _status.Text = ex.Message;
+            var pw = Ui.Prompt(this, "Master password changed", "The master password was changed on another device.\nEnter the new master password:", secret: true);
+            if (pw is not null)
+            {
+                try { ShowResult(await _session.AdoptRemotePasswordAsync(pw)); }
+                catch (Exception inner) { Ui.Error(this, inner); }
+            }
+        }
+        catch (StorageAuthException ex)
+        {
+            _status.Text = "Not synced – storage needs to be reconnected (changes are saved on this computer).";
+            Ui.Error(this, ex);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Not synced – changes are saved on this computer.";
+            Ui.Error(this, ex);
+        }
+        finally
+        {
+            _busy = false; _list.Enabled = true;
+            if (_lockPending) Lock();
+            else { Populate(); _list.Focus(); }
+        }
+    }
+
+    private void ShowResult(SyncResult r)
+    {
+        _status.Text = r.Message;
+        _status.ForeColor = r.State == SyncState.Synced ? Color.SeaGreen : Color.DarkGoldenrod;
+    }
+
+    private async Task ChangeMasterAsync()
+    {
+        var pw = Ui.Prompt(this, "Change master password", "New master password (12+ characters):", secret: true);
+        if (pw is null) return;
+        if (pw.Length < 12) { MessageBox.Show(this, "Use at least 12 characters."); return; }
+        if (Ui.Prompt(this, "Change master password", "Type it again:", secret: true) != pw)
+        {
+            MessageBox.Show(this, "The passwords do not match."); return;
+        }
+        await RunAsync(() => _session.ChangeMasterPasswordAsync(pw));
+    }
+
+    private void ChangeStorage()
+    {
+        if (MessageBox.Show(this, "Changing storage locks the vault. To move an existing vault, choose the new location, " +
+                                  "create a vault there, and re-enter or import your entries. Continue?",
+                "Storage settings", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+        using var f = new StorageForm(_settings);
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        Program.Settings = f.Result;
+        Lock();
+    }
+
+    private void OnKey(object? sender, KeyEventArgs e)
+    {
+        // In the search box, leave text-editing keys alone (Ctrl+C copies the typed text, Del deletes a character).
+        if (_search.Focused && (e is { Control: true, KeyCode: Keys.C or Keys.A or Keys.V or Keys.X or Keys.Z } ||
+                                e is { Control: false, KeyCode: Keys.Delete }))
+            return;
+        var handled = true;
+        switch (e)
+        {
+            case { KeyCode: Keys.Enter or Keys.Down } when _search.Focused:
+                if (_list.Items.Count > 0) { _list.Focus(); _list.Items[0].Selected = _list.Items[0].Focused = true; }
+                break;
+            case { Control: true, KeyCode: Keys.F }: _search.Focus(); _search.SelectAll(); break;
+            case { Control: true, KeyCode: Keys.N }: _ = AddAsync(); break;
+            case { Control: true, KeyCode: Keys.C }: CopyField(x => x.Password); break;
+            case { Control: true, KeyCode: Keys.B }: CopyField(x => x.Username); break;
+            case { Control: true, KeyCode: Keys.L }: Lock(); break;
+            case { KeyCode: Keys.Enter }: _ = EditAsync(); break;
+            case { KeyCode: Keys.Delete }: _ = DeleteAsync(); break;
+            case { KeyCode: Keys.F5 }: _ = SyncAsync(); break;
+            case { KeyCode: Keys.Escape }: _search.Clear(); _list.Focus(); break;
+            default: handled = false; break;
+        }
+        e.Handled = e.SuppressKeyPress = handled;
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
+            BeginInvoke(Lock);
+    }
+
+    private void Lock()
+    {
+        if (IsDisposed) return;
+        if (_busy) { _lockPending = true; return; }   // finish the sync first; the session key is still in use
+        LockRequested = true;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_busy && e.CloseReason == CloseReason.UserClosing)
+        {
+            MessageBox.Show(this, "Please wait for the sync to finish.", Text);
+            e.Cancel = true; return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _lockTimer.Dispose();
+        Application.RemoveMessageFilter(_activity);
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SecureClipboard.ClearIfOurs();
+        _list.Items.Clear();
+        _session.Dispose();
+        base.OnFormClosed(e);
+    }
+}
