@@ -146,7 +146,7 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 | Windows Hello unlock | **Not yet** – builds, not yet run with a real Hello prompt |
 | Fingerprint unlock on a real phone | Works on a Galaxy S25 Ultra |
 | GitHub storage with a real account | Works (tested on Android) |
-| Dropbox with a real account | Connecting works (tested). A failed vault creation turned out to be a connection made before the app's file permissions were submitted; the app now asks Dropbox for those permissions and refuses a connection without them, with the fix |
+| Dropbox with a real account | Works: connecting and creating a vault tested on a real phone. Connecting now asks Dropbox for the file permissions and refuses a connection without them, explaining the fix |
 | Multiple vaults, switching, moving a vault, upgrade from 0.1.0 | Android emulator and Windows (vaults stored on the device); move logic also covered by automated tests. Upgrade also run on a real phone |
 | Fingerprint prompt only on app start / auto-lock / choosing a vault (not after Lock or Switch vault) | Android emulator |
 | Moving a vault between real cloud accounts | **Not yet** |
