@@ -5,3 +5,8 @@ publish/
 .vs/
 *.pwv
 artifacts/
+# signing keys must never be committed
+*.keystore
+*.jks
+*.p12
+*.pfx
