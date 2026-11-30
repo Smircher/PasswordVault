@@ -187,8 +187,9 @@ public sealed class VaultEditPage : ContentPage
 
     private async Task ConnectAccountAsync()
     {
-        var choice = await DisplayActionSheetAsync("Connect an account", "Cancel", null, "GitHub", "Dropbox", "Google Drive");
-        var kind = choice switch { "GitHub" => ProviderKind.GitHub, "Dropbox" => ProviderKind.Dropbox, "Google Drive" => ProviderKind.GoogleDrive, _ => (ProviderKind?)null };
+        var names = StorageAccount.Connectable.Select(StorageAccount.KindName).ToArray();
+        var choice = await DisplayActionSheetAsync("Connect an account", "Cancel", null, names);
+        var kind = StorageAccount.Connectable.Cast<ProviderKind?>().FirstOrDefault(k => StorageAccount.KindName(k!.Value) == choice);
         if (kind is null) return;
         await Navigation.PushAsync(new AccountPage(null, kind.Value, async a =>
         {

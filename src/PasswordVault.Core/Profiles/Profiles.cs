@@ -25,6 +25,13 @@ public sealed class StorageAccount
     [JsonIgnore] public string ClientSecretKey => $"account.{Id}.clientSecret";
 
     public static string NewId() => Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Services offered under "Connect an account". Google Drive is hidden for now: each user would have to set up
+    /// their own Google Cloud OAuth app, which proved too hard. The code stays for a future one-click "Sign in with Google".
+    /// Existing Google Drive accounts keep working.
+    /// </summary>
+    public static readonly ProviderKind[] Connectable = [ProviderKind.GitHub, ProviderKind.Dropbox];
     public static string KindName(ProviderKind k) => k switch
     {
         ProviderKind.GitHub => "GitHub", ProviderKind.Dropbox => "Dropbox", ProviderKind.GoogleDrive => "Google Drive", _ => "This device",

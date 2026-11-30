@@ -27,15 +27,19 @@ internal sealed class UnlockForm : Form
     private readonly Button _go;
     private readonly Button _hello;
     private QuickUnlockRecord? _record;
-    private bool _autoPrompted;
+    private bool _autoPrompted;          // the one automatic Hello prompt has been used (or is not wanted)
+    private bool _promptForNextVault;    // the user just picked a vault from the list: ask Hello for it
 
     public VaultSession? Session { get; private set; }
     public SyncResult? OpenResult { get; private set; }
     public VaultProfile? Vault => _vault;
 
-    public UnlockForm(AppSettings settings)
+    /// <param name="autoPrompt">True at start-up or after an automatic lock: prompt Windows Hello at once.
+    /// False after the user pressed Lock / Switch vault: show the vault list and wait.</param>
+    public UnlockForm(AppSettings settings, bool autoPrompt)
     {
         _settings = settings;
+        _autoPrompted = !autoPrompt;
         Text = "Password Vault";
         Font = Ui.Base;
         Icon = Ui.AppIcon;
@@ -65,7 +69,9 @@ internal sealed class UnlockForm : Form
         {
             if (_loadingList || _vaultList.SelectedIndex < 0) return;
             var chosen = _settings.Profiles.Vaults[_vaultList.SelectedIndex];
-            if (chosen.Id != _vault?.Id) await SelectAsync(chosen);
+            if (chosen.Id == _vault?.Id) return;
+            _promptForNextVault = true;
+            await SelectAsync(chosen);
         };
 
         Controls.Add(g);
@@ -160,9 +166,10 @@ internal sealed class UnlockForm : Form
             return;
         }
         _hello.Visible = true;
-        if (_autoPrompted) return;
+        var prompt = _promptForNextVault || !_autoPrompted;
+        _promptForNextVault = false;
         _autoPrompted = true;
-        await HelloAsync();
+        if (prompt) await HelloAsync();
     }
 
     private async Task HelloAsync()

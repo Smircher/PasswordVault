@@ -8,7 +8,7 @@ A password and secret manager for **Windows and Android**. It stores your vault 
 
 - Entries with title, username, password, URL, category and notes, plus search
 - Password generator (cryptographically random, configurable length/symbols) and a strength meter
-- Sync with GitHub, Dropbox or Google Drive. Edits made on two computers are **merged per entry** (newest edit wins, deletions sync too)
+- Sync with GitHub or Dropbox (Google Drive is hidden for now, see below). Edits made on two computers are **merged per entry** (newest edit wins, deletions sync too)
 - **Multiple vaults** – as many as you like, on any mix of storage, including several on one account or in one repository. Each has its own master password.
 - **Move a vault** to another storage (e.g. GitHub → Dropbox): copied, verified, then switched over; the original is kept as a backup
 - Works offline from an encrypted local copy, and uploads pending changes when you're back online
@@ -89,7 +89,9 @@ Each save is a commit, so GitHub also gives you a version history of the encrypt
 2. Under **Permissions**, tick `files.content.read` and `files.content.write`, then click Submit.
 3. Copy the **App key** into Password Vault and click **Connect Dropbox…**. Approve access in the browser, then paste the code Dropbox shows. No app secret is needed (the app uses OAuth PKCE).
 
-### Google Drive
+### Google Drive (hidden for now)
+
+> Google Drive is currently **not offered** in the apps: setting up your own Google Cloud OAuth app proved too hard for most people. The code is still in the project, and Google Drive may return as a simple "Sign in with Google" later. The steps below are kept for reference.
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Drive API**.
 2. Under **OAuth consent screen**, set it up as *External*, add the scope `.../auth/drive.file`, and **publish the app** (set it to *In production*). `drive.file` is a non-sensitive scope, so Google doesn't require verification. Apps left in *Testing* get refresh tokens that **expire after 7 days**.
 3. Under **Credentials**, create an **OAuth client ID** of type **Desktop app**.
@@ -134,7 +136,7 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 
 | Area | Tested |
 |---|---|
-| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (44) |
+| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (49) |
 | GitHub / Dropbox adapters | Against simulated HTTP responses only |
 | Windows app | Run by hand: create, unlock, wrong password, add entry |
 | Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock, light and dark theme |
@@ -144,10 +146,11 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 | Windows Hello unlock | **Not yet** – builds, not yet run with a real Hello prompt |
 | Fingerprint unlock on a real phone | Works on a Galaxy S25 Ultra |
 | GitHub storage with a real account | Works (tested on Android) |
-| Dropbox with a real account | Connecting now saves the account immediately (the 0.1.0 bug: the connection was lost unless you also pressed Save). **Not yet re-tested** with a real account |
-| Multiple vaults, switching, moving a vault, upgrade from 0.1.0 | Android emulator and Windows (vaults stored on the device); move logic also covered by automated tests |
+| Dropbox with a real account | Connecting works (tested). Creating a vault on Dropbox failed in one test; error messages now name the exact cause (e.g. a missing app permission) – **under investigation** |
+| Multiple vaults, switching, moving a vault, upgrade from 0.1.0 | Android emulator and Windows (vaults stored on the device); move logic also covered by automated tests. Upgrade also run on a real phone |
+| Fingerprint prompt only on app start / auto-lock / choosing a vault (not after Lock or Switch vault) | Android emulator |
 | Moving a vault between real cloud accounts | **Not yet** |
-| Google Drive with a real account | **Not yet** |
+| Google Drive | Hidden for now – setup too complex |
 
 This project has **not** had an independent security audit. Review the code before trusting it with important secrets.
 

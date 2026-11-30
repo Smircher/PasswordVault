@@ -36,7 +36,7 @@ internal sealed class ManageForm : Form
         layout.Controls.Add(_vaults);
         layout.Controls.Add(Row(Ui.Button("Add vault…", (_, _) => AddVault()), Ui.Button("Edit / remove…", (_, _) => EditVault())));
         layout.Controls.Add(Heading("Accounts"));
-        layout.Controls.Add(new Label { Text = "Connect GitHub, Dropbox or Google Drive once, then keep any number of vaults on it.", AutoSize = true, ForeColor = Color.DimGray });
+        layout.Controls.Add(new Label { Text = "Connect GitHub or Dropbox once, then keep any number of vaults on it.", AutoSize = true, ForeColor = Color.DimGray });
         layout.Controls.Add(_accounts);
         layout.Controls.Add(Row(Ui.Button("Connect account…", (_, _) => ConnectAccount()), Ui.Button("Reconnect / rename…", (_, _) => EditAccount()),
             Ui.Button("Remove…", (_, _) => RemoveAccount())));
@@ -102,7 +102,7 @@ internal sealed class ManageForm : Form
         };
         var p = new FlowLayoutPanel { AutoSize = true, Padding = new Padding(12), FlowDirection = FlowDirection.TopDown };
         p.Controls.Add(new Label { Text = "Which service?", AutoSize = true });
-        foreach (var k in new[] { ProviderKind.GitHub, ProviderKind.Dropbox, ProviderKind.GoogleDrive })
+        foreach (var k in StorageAccount.Connectable)
         {
             var kind = k;
             p.Controls.Add(Ui.Button(StorageAccount.KindName(k), (_, _) => { chosen = kind; f.DialogResult = DialogResult.OK; }));

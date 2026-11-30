@@ -26,7 +26,7 @@ public partial class App : Application
         {
             if (_session is not null && _backgroundedAt is { } t &&
                 DateTime.UtcNow - t > TimeSpan.FromSeconds(Profiles.LockAfterSeconds))
-                Lock();
+                Lock(manual: false);
             _backgroundedAt = null;
         };
 
@@ -37,10 +37,10 @@ public partial class App : Application
     private static async Task StartAsync()
     {
         await Profiles.LoadAsync();
-        ShowUnlock();
+        ShowUnlock(autoPrompt: true);
     }
 
-    private static void ShowUnlock() => Show(new NavigationPage(new UnlockPage()));
+    private static void ShowUnlock(bool autoPrompt) => Show(new NavigationPage(new UnlockPage(autoPrompt)));
 
     public static void ShowVault(VaultSession session, SyncResult result, VaultProfile vault)
     {
@@ -48,8 +48,13 @@ public partial class App : Application
         Show(new NavigationPage(new VaultPage(session, result, vault)));
     }
 
-    /// <summary>Wipes the in-memory key and entries and returns to the unlock screen (where another vault can be picked).</summary>
-    public static void Lock()
+    /// <summary>
+    /// Wipes the in-memory key and entries and returns to the unlock screen (where another vault can be picked).
+    /// <paramref name="manual"/>: the user pressed Lock / Switch vault, so don't pop up the fingerprint prompt again.
+    /// </summary>
+    public static void Lock() => Lock(manual: true);
+
+    public static void Lock(bool manual)
     {
         if (_window?.Page is NavigationPage { RootPage: VaultPage { Busy: true } vault })
         {
@@ -58,7 +63,7 @@ public partial class App : Application
         }
         _session?.Dispose();
         _session = null;
-        ShowUnlock();
+        ShowUnlock(autoPrompt: !manual);
     }
 
     private static void Show(Page page)

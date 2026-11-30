@@ -18,7 +18,7 @@ public sealed class ManagePage : ContentPage
             Section("Vaults"), _vaults,
             Ui.Primary("Add vault", AddVaultAsync),
             Section("Accounts"),
-            Ui.Help("Connect GitHub, Dropbox or Google Drive once, then keep any number of vaults on it."),
+            Ui.Help("Connect GitHub or Dropbox once, then keep any number of vaults on it."),
             _accounts,
             Ui.Secondary("Connect an account", ConnectAccountAsync));
         Appearing += (_, _) => Refresh();
@@ -71,8 +71,9 @@ public sealed class ManagePage : ContentPage
 
     private async Task ConnectAccountAsync()
     {
-        var choice = await DisplayActionSheetAsync("Connect an account", "Cancel", null, "GitHub", "Dropbox", "Google Drive");
-        var kind = choice switch { "GitHub" => ProviderKind.GitHub, "Dropbox" => ProviderKind.Dropbox, "Google Drive" => ProviderKind.GoogleDrive, _ => (ProviderKind?)null };
+        var names = StorageAccount.Connectable.Select(StorageAccount.KindName).ToArray();
+        var choice = await DisplayActionSheetAsync("Connect an account", "Cancel", null, names);
+        var kind = StorageAccount.Connectable.Cast<ProviderKind?>().FirstOrDefault(k => StorageAccount.KindName(k!.Value) == choice);
         if (kind is null) return;
         await Navigation.PushAsync(new AccountPage(null, kind.Value, async _ => { await Navigation.PopAsync(); Refresh(); }));
     }

@@ -59,8 +59,8 @@ public sealed class DropboxStorage : IVaultStorage
         if (resp.StatusCode == HttpStatusCode.Conflict)
         {
             var err = await resp.Content.ReadAsStringAsync(ct);
-            if (err.Contains("not_found")) return null;
-            throw new StorageException($"Dropbox error: {err}");
+            if (Summary(err).StartsWith("path/not_found")) return null;
+            throw ErrorFor(resp.StatusCode, err);
         }
         await EnsureOk(resp, ct);
         var meta = resp.Headers.TryGetValues("Dropbox-API-Result", out var v)
@@ -80,8 +80,8 @@ public sealed class DropboxStorage : IVaultStorage
         if (resp.StatusCode == HttpStatusCode.Conflict)
         {
             var err = await resp.Content.ReadAsStringAsync(ct);
-            if (err.Contains("conflict")) throw new StorageConflictException();
-            throw new StorageException($"Dropbox error: {err}");
+            if (Summary(err).StartsWith("path/conflict")) throw new StorageConflictException();
+            throw ErrorFor(resp.StatusCode, err);
         }
         await EnsureOk(resp, ct);
         var meta = await resp.Content.ReadFromJsonAsync<FileMeta>(ct);
@@ -115,14 +115,49 @@ public sealed class DropboxStorage : IVaultStorage
     private static async Task EnsureOk(HttpResponseMessage resp, CancellationToken ct)
     {
         if (resp.IsSuccessStatusCode) return;
-        var msg = await resp.Content.ReadAsStringAsync(ct);
-        throw resp.StatusCode switch
+        throw ErrorFor(resp.StatusCode, await resp.Content.ReadAsStringAsync(ct));
+    }
+
+    internal const string ReconnectHint = "Open Manage vaults → your Dropbox account → Reconnect Dropbox.";
+
+    /// <summary>Turns Dropbox's error (JSON with an error_summary, or plain text for bad requests) into an actionable message.</summary>
+    internal static Exception ErrorFor(HttpStatusCode status, string body)
+    {
+        var summary = Summary(body);
+        var requiredScope = RequiredScope(body);
+        if (summary.StartsWith("missing_scope") || body.Contains("\"missing_scope\""))
+            return new StorageAuthException(
+                $"Your Dropbox app doesn't have the \"{requiredScope ?? "files.content.write"}\" permission. In the Dropbox App Console open your app → " +
+                "Permissions, tick files.content.read and files.content.write and press Submit. Then " + ReconnectHint +
+                " (Dropbox only applies permissions to connections made after they were submitted.)");
+        if (status == HttpStatusCode.Unauthorized)
+            return new StorageAuthException($"Dropbox no longer accepts this connection ({(summary == "" ? "unauthorized" : summary)}). {ReconnectHint}");
+        if (summary.StartsWith("path/malformed_path") || summary.StartsWith("path/disallowed_name"))
+            return new StorageException("Dropbox doesn't accept that file path. Use something simple like /work.pwv.");
+        if (summary.StartsWith("path/insufficient_space"))
+            return new StorageException("Your Dropbox is full, so the vault could not be saved there.");
+        if (summary.StartsWith("path/no_write_permission"))
+            return new StorageException("Dropbox doesn't allow writing to that path. Use a path inside the app's own folder, like /work.pwv.");
+        if ((int)status == 429)
+            return new StorageException("Dropbox is limiting requests right now. Wait a minute and try again.");
+        var detail = summary != "" ? summary : body.Length > 300 ? body[..300] + "…" : body;
+        return new StorageException($"Dropbox error {(int)status}: {detail.Trim()}");
+    }
+
+    private static string Summary(string body)
+    {
+        try { return JsonDocument.Parse(body).RootElement.TryGetProperty("error_summary", out var s) ? s.GetString() ?? "" : ""; }
+        catch (JsonException) { return ""; }
+    }
+
+    private static string? RequiredScope(string body)
+    {
+        try
         {
-            HttpStatusCode.Unauthorized => new StorageAuthException("Dropbox access was revoked. Reconnect Dropbox."),
-            HttpStatusCode.BadRequest when msg.Contains("scope") =>
-                new StorageAuthException("The Dropbox app is missing the files.content.read / files.content.write permissions."),
-            _ => new StorageException($"Dropbox error {(int)resp.StatusCode}: {msg}"),
-        };
+            var root = JsonDocument.Parse(body).RootElement;
+            return root.TryGetProperty("error", out var e) && e.TryGetProperty("required_scope", out var s) ? s.GetString() : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private sealed class FileMeta

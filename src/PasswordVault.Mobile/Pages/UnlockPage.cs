@@ -26,10 +26,17 @@ public sealed class UnlockPage : ContentPage
     private readonly Button _bio;
     private readonly Button _firstVault;
     private QuickUnlockRecord? _record;
-    private bool _autoPrompted;
+    private bool _autoPrompted;          // the one automatic fingerprint prompt has been used (or is not wanted)
+    private bool _promptForNextVault;    // the user just picked a vault: ask for its fingerprint
+    private bool _fillingPicker;         // ignore selection events we cause ourselves
 
-    public UnlockPage()
+    /// <param name="autoPrompt">
+    /// True when the app was just opened or locked itself (inactivity): ask for the fingerprint straight away.
+    /// False after the user pressed Lock / Switch vault: show the vault list and wait.
+    /// </param>
+    public UnlockPage(bool autoPrompt)
     {
+        _autoPrompted = !autoPrompt;
         Title = "Password Vault";
         NavigationPage.SetHasNavigationBar(this, false);
         _go = Ui.Primary("Unlock", GoAsync);
@@ -40,9 +47,10 @@ public sealed class UnlockPage : ContentPage
         _confirm.Completed += async (_, _) => await GoAsync();
         _picker.SelectedIndexChanged += async (_, _) =>
         {
-            if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= Profiles.Store.Vaults.Count) return;
+            if (_fillingPicker || _picker.SelectedIndex < 0 || _picker.SelectedIndex >= Profiles.Store.Vaults.Count) return;
             var chosen = Profiles.Store.Vaults[_picker.SelectedIndex];
             if (chosen.Id == _vault?.Id) return;
+            _promptForNextVault = true;   // an explicit choice: ask for that vault's fingerprint
             await SelectAsync(chosen);
         };
 
@@ -67,12 +75,17 @@ public sealed class UnlockPage : ContentPage
             _heading.Text = "Welcome";
             _where.Text = "";
             _confirm.IsVisible = _bio.IsVisible = false;
-            _hint.Text = "Add a vault to get started. You can keep it on GitHub, Dropbox, Google Drive or only on this phone.";
+            _hint.Text = "Add a vault to get started. You can keep it on GitHub, Dropbox or only on this phone.";
             return;
         }
         var target = select ?? Profiles.Store.Vault(_vault?.Id) ?? Profiles.Store.LastVault!;
-        _picker.ItemsSource = vaults.Select(v => v.Name).ToList();
-        _picker.SelectedIndex = vaults.IndexOf(target);
+        _fillingPicker = true;
+        try
+        {
+            _picker.ItemsSource = vaults.Select(v => v.Name).ToList();
+            _picker.SelectedIndex = vaults.IndexOf(target);
+        }
+        finally { _fillingPicker = false; }
         if (target.Id != _vault?.Id || _storage is null || select is not null) await SelectAsync(target);
     }
 
@@ -161,8 +174,10 @@ public sealed class UnlockPage : ContentPage
             return false;
         }
         _bio.IsVisible = true;
-        if (_autoPrompted) return false;
+        var prompt = _promptForNextVault || !_autoPrompted;
+        _promptForNextVault = false;
         _autoPrompted = true;
+        if (!prompt) return false;
         await BiometricAsync();
         return true;
     }

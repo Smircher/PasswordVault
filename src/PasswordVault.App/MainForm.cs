@@ -28,6 +28,10 @@ internal sealed class MainForm : Form
     /// <summary>True when the window closed because of a lock (show the unlock screen again) rather than Quit.</summary>
     public bool LockRequested { get; private set; }
 
+    /// <summary>The app locked itself (inactivity or Windows lock), so Windows Hello may prompt straight away on return.</summary>
+    public bool LockedAutomatically { get; private set; }
+    private bool _pendingAutomatic;
+
     public MainForm(VaultSession session, SyncResult openResult, AppSettings settings, VaultProfile vault)
     {
         _session = session; _settings = settings; _vault = vault;
@@ -79,7 +83,7 @@ internal sealed class MainForm : Form
         _lockTimer.Tick += (_, _) =>
         {
             if (_settings.AutoLockMinutes > 0 && DateTime.UtcNow - _activity.LastActivity > TimeSpan.FromMinutes(_settings.AutoLockMinutes))
-                Lock();
+                Lock(automatic: true);
         };
         _lockTimer.Start();
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -207,7 +211,7 @@ internal sealed class MainForm : Form
         finally
         {
             _busy = false; _list.Enabled = true;
-            if (_lockPending) Lock();
+            if (_lockPending) Lock(_pendingAutomatic);
             else { Populate(); _list.Focus(); await DropOutdatedHelloAsync(); }
         }
     }
@@ -325,11 +329,15 @@ internal sealed class MainForm : Form
     private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
-            BeginInvoke(Lock);
+            BeginInvoke(() => Lock(automatic: true));
     }
 
-    private void Lock()
+    private void Lock() => Lock(automatic: false);
+
+    private void Lock(bool automatic)
     {
+        LockedAutomatically = automatic;
+        _pendingAutomatic = automatic;
         if (IsDisposed) return;
         if (_busy) { _lockPending = true; return; }   // finish the sync first; the session key is still in use
         LockRequested = true;

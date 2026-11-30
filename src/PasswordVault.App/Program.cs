@@ -18,14 +18,16 @@ internal static class Program
 
 
         // Unlock → main window → (lock) → unlock again …
+        var autoPrompt = true;   // Windows Hello prompts at start-up and after an automatic lock, not after Lock / Switch vault
         while (true)
         {
-            using var unlock = new UnlockForm(Settings);
+            using var unlock = new UnlockForm(Settings, autoPrompt);
             if (unlock.ShowDialog() != DialogResult.OK || unlock.Session is null || unlock.Vault is null) return;
 
             using var main = new MainForm(unlock.Session, unlock.OpenResult!, Settings, unlock.Vault);
             Application.Run(main);
             if (!main.LockRequested) return;
+            autoPrompt = main.LockedAutomatically;
         }
     }
 }
