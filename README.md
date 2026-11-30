@@ -128,11 +128,13 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 | Windows app | Run by hand: create, unlock, wrong password, add entry |
 | Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock, light and dark theme |
 | Android fingerprint unlock | Emulator with simulated fingerprints: enable, unlock, wrong finger rejected, fallback to password, turned off when a new fingerprint is enrolled |
-| Android release build | Installed and launched on a Galaxy S25 Ultra (Android 17) |
+| Android release build on a real phone | Galaxy S25 Ultra (Android 17) |
 | PC ⇄ phone format | A vault created on Android decrypts with the PC code |
 | Windows Hello unlock | **Not yet** – builds, not yet run with a real Hello prompt |
-| Fingerprint unlock on a real phone | **Not yet** |
-| Real GitHub / Dropbox / Google accounts | **Not yet** |
+| Fingerprint unlock on a real phone | Works on a Galaxy S25 Ultra |
+| GitHub storage with a real account | Works (tested on Android) |
+| Dropbox with a real account | **Known bug:** connecting succeeds, but the app does not switch to Dropbox afterwards |
+| Google Drive with a real account | **Not yet** |
 
 This project has **not** had an independent security audit. Review the code before trusting it with important secrets.
 
