@@ -1,3 +1,4 @@
+using PasswordVault.Core.Profiles;
 using Microsoft.Win32;
 using PasswordVault.Core.Model;
 using PasswordVault.Core.Storage;
@@ -9,6 +10,7 @@ internal sealed class MainForm : Form
 {
     private readonly VaultSession _session;
     private readonly AppSettings _settings;
+    private readonly VaultProfile _vault;
     private readonly ActivityFilter _activity = new();
     private readonly System.Windows.Forms.Timer _lockTimer = new() { Interval = 5000 };
 
@@ -26,10 +28,10 @@ internal sealed class MainForm : Form
     /// <summary>True when the window closed because of a lock (show the unlock screen again) rather than Quit.</summary>
     public bool LockRequested { get; private set; }
 
-    public MainForm(VaultSession session, SyncResult openResult, AppSettings settings)
+    public MainForm(VaultSession session, SyncResult openResult, AppSettings settings, VaultProfile vault)
     {
-        _session = session; _settings = settings;
-        Text = "Password Vault";
+        _session = session; _settings = settings; _vault = vault;
+        Text = $"{vault.Name} – Password Vault";
         Font = Ui.Base;
         Icon = Ui.AppIcon;
         Size = new Size(940, 600);
@@ -56,7 +58,8 @@ internal sealed class MainForm : Form
         var menu = new ToolStripDropDownButton("Vault ▾") { Alignment = ToolStripItemAlignment.Right, ShowDropDownArrow = false };
         menu.DropDownItems.Add("Change master password…", null, async (_, _) => await ChangeMasterAsync());
         menu.DropDownItems.Add("Windows Hello unlock…", null, async (_, _) => await ToggleHelloAsync());
-        menu.DropDownItems.Add("Storage settings…", null, (_, _) => ChangeStorage());
+        menu.DropDownItems.Add("Move vault to another storage…", null, async (_, _) => await MoveAsync());
+        menu.DropDownItems.Add("Switch vault…", null, (_, _) => Lock());
         menu.DropDownItems.Add(new ToolStripSeparator());
         menu.DropDownItems.Add("Lock  (Ctrl+L)", null, (_, _) => Lock());
         menu.DropDownItems.Add("Quit", null, (_, _) => Close());
@@ -235,12 +238,12 @@ internal sealed class MainForm : Form
                 "Windows Hello unlock", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (HelloUnlock.Load(_settings) is not null)
+        if (HelloUnlock.Load(_settings, _vault) is not null)
         {
-            if (MessageBox.Show(this, "Windows Hello unlock is on for this PC. Turn it off?", "Windows Hello unlock",
+            if (MessageBox.Show(this, $"Windows Hello unlock is on for \"{_vault.Name}\" on this PC. Turn it off?", "Windows Hello unlock",
                     MessageBoxButtons.YesNo) == DialogResult.Yes)
             {
-                await HelloUnlock.DisableAsync(_settings);
+                await HelloUnlock.DisableAsync(_settings, _vault);
                 _status.Text = "Windows Hello unlock turned off.";
             }
             return;
@@ -252,7 +255,7 @@ internal sealed class MainForm : Form
                 "Windows Hello unlock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
-            _status.Text = await UnlockForm.EnableHelloAsync(_settings, _session, this)
+            _status.Text = await UnlockForm.EnableHelloAsync(_settings, _vault, _session)
                 ? "Windows Hello unlock turned on." : "Windows Hello unlock not turned on.";
         }
         catch (Exception ex) { Ui.Error(this, ex); }
@@ -262,24 +265,35 @@ internal sealed class MainForm : Form
     private async Task DropOutdatedHelloAsync()
     {
         if (_session.Data is null || IsDisposed) return;
-        var record = HelloUnlock.Load(_settings);
+        var record = HelloUnlock.Load(_settings, _vault);
         if (record is not null && !record.SaltBytes.AsSpan().SequenceEqual(_session.KeySalt))
         {
-            await HelloUnlock.DisableAsync(_settings);
+            await HelloUnlock.DisableAsync(_settings, _vault);
             MessageBox.Show(this, "The master password changed, so Windows Hello unlock was turned off. You can turn it on again from the Vault menu.",
                 "Windows Hello unlock");
         }
     }
 
-    private void ChangeStorage()
+    /// <summary>Copy the vault to another storage, verify it, then use it from there. The original stays as a backup.</summary>
+    private async Task MoveAsync()
     {
-        if (MessageBox.Show(this, "Changing storage locks the vault. To move an existing vault, choose the new location, " +
-                                  "create a vault there, and re-enter or import your entries. Continue?",
-                "Storage settings", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-        using var f = new StorageForm(_settings);
+        await Task.Yield();   // let the menu click finish before opening a modal dialog
+        using var f = new VaultEditForm(_settings, VaultEditMode.Move, _vault);
         if (f.ShowDialog(this) != DialogResult.OK) return;
-        Program.Settings = f.Result;
-        Lock();
+        var target = f.Result;
+        var (storage, error) = await StorageFactory.CreateAsync(target, _settings.Profiles, _settings.SecretStore);
+        if (storage is null) { MessageBox.Show(this, error, "Move vault"); return; }
+        if (target.Kind == ProviderKind.LocalFile) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(target.LocalPath))!);
+        SyncResult? moved = null;
+        await RunAsync(async () =>
+        {
+            moved = await _session.MoveToAsync(storage);
+            _vault.SetLocationFrom(target);   // same vault id: offline copy and Hello unlock carry over
+            if (_settings.Profiles.Vault(_vault.Id) is { } stored && !ReferenceEquals(stored, _vault)) stored.SetLocationFrom(target);
+            _settings.Save();
+            return moved;
+        });
+        if (moved is not null) MessageBox.Show(this, moved.Message, "Vault moved", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void OnKey(object? sender, KeyEventArgs e)

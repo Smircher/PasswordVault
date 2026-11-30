@@ -9,6 +9,8 @@ A password and secret manager for **Windows and Android**. It stores your vault 
 - Entries with title, username, password, URL, category and notes, plus search
 - Password generator (cryptographically random, configurable length/symbols) and a strength meter
 - Sync with GitHub, Dropbox or Google Drive. Edits made on two computers are **merged per entry** (newest edit wins, deletions sync too)
+- **Multiple vaults** – as many as you like, on any mix of storage, including several on one account or in one repository. Each has its own master password.
+- **Move a vault** to another storage (e.g. GitHub → Dropbox): copied, verified, then switched over; the original is kept as a backup
 - Works offline from an encrypted local copy, and uploads pending changes when you're back online
 - Copied secrets are kept out of Windows clipboard history and cloud clipboard, and are cleared after 20 s
 - Auto-lock after 5 minutes of inactivity and when Windows is locked
@@ -64,7 +66,16 @@ Set the environment variable `PASSWORDVAULT_HOME` to a folder to keep settings a
 
 ## Connecting a cloud provider
 
-On first launch the app asks where to store the vault. You can change this later under **Storage…** or **Vault ▾ → Storage settings**.
+The app separates **accounts** from **vaults**:
+
+- **Connect an account once** – *Manage vaults → Connect account*. The account is saved as soon as the connection succeeds.
+- **Add any number of vaults** on it – *Manage vaults → Add vault*: pick the account and a location (repository + file path, Dropbox path, or Drive file name). Use a different path or file name for each vault. To open a vault you made on another device, add it with the same account type and location.
+- **Move a vault** – unlock it, then *Vault ▾ → Move vault to another storage…* (Windows) or *⋮ → Move vault to another storage…* (Android). The vault is copied to the new place, read back and decrypted to prove the copy is good, and only then used from there. The original file is left untouched as a backup; delete it yourself when you're happy.
+- Removing a vault or account from a device never deletes anything from the cloud.
+
+Version 0.1.0 settings are upgraded automatically into one account plus a vault called "My vault" – nothing to do.
+
+The steps below are also shown, with links, on the account screen in both apps.
 
 ### GitHub (simplest)
 1. Create a **private** repository, e.g. `my-vault`. The app warns you if it's public.
@@ -91,7 +102,7 @@ The Android app (`src/PasswordVault.Mobile`, .NET MAUI) shares the same encrypti
 **Install on your phone**
 1. Copy `artifacts/android/PasswordVault-android-arm64.apk` to the phone, or run `adb install artifacts/android/PasswordVault-android-arm64.apk` with USB debugging on.
 2. Allow "Install unknown apps" for the app you open it with.
-3. Open Password Vault, choose the same storage as on your PC, and unlock with your master password.
+3. Open Password Vault, tap **Manage vaults**, connect the same kind of account as on your PC, then **Add vault** with the same location and unlock it with its master password.
 
 Use **Copy** on a row to copy the password, or tap an entry to view and edit it. Pull down to sync.
 
@@ -123,7 +134,7 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 
 | Area | Tested |
 |---|---|
-| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (38) |
+| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (44) |
 | GitHub / Dropbox adapters | Against simulated HTTP responses only |
 | Windows app | Run by hand: create, unlock, wrong password, add entry |
 | Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock, light and dark theme |
@@ -133,7 +144,9 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 | Windows Hello unlock | **Not yet** – builds, not yet run with a real Hello prompt |
 | Fingerprint unlock on a real phone | Works on a Galaxy S25 Ultra |
 | GitHub storage with a real account | Works (tested on Android) |
-| Dropbox with a real account | **Known bug:** connecting succeeds, but the app does not switch to Dropbox afterwards |
+| Dropbox with a real account | Connecting now saves the account immediately (the 0.1.0 bug: the connection was lost unless you also pressed Save). **Not yet re-tested** with a real account |
+| Multiple vaults, switching, moving a vault, upgrade from 0.1.0 | Android emulator and Windows (vaults stored on the device); move logic also covered by automated tests |
+| Moving a vault between real cloud accounts | **Not yet** |
 | Google Drive with a real account | **Not yet** |
 
 This project has **not** had an independent security audit. Review the code before trusting it with important secrets.

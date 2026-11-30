@@ -1,33 +1,37 @@
 using PasswordVault.Core.Crypto;
+using PasswordVault.Core.Profiles;
 using PasswordVault.Core.Storage;
 using PasswordVault.Core.Sync;
 
 namespace PasswordVault.App;
 
-/// <summary>Unlock an existing vault, or create a new one if the storage location is empty.</summary>
+/// <summary>Pick a vault, then unlock it (or create it, if its location is still empty).</summary>
 internal sealed class UnlockForm : Form
 {
     private const int MinMasterLength = 12;
 
-    private AppSettings _settings;
+    private readonly AppSettings _settings;
+    private VaultProfile? _vault;
     private IVaultStorage? _storage;
     private bool _creating;
+    private int _detectVersion;   // ignore an older detect's result after the user switched vaults
+    private bool _loadingList;
 
-    private readonly Label _where = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(420, 0) };
+    private readonly ComboBox _vaultList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+    private readonly Label _where = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(440, 0) };
     private readonly Label _mode = new() { AutoSize = true, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
     private readonly TextBox _pw = new() { UseSystemPasswordChar = true, Width = 300 };
     private readonly TextBox _confirm = new() { UseSystemPasswordChar = true };
     private readonly Label _confirmLabel = new() { Text = "Confirm:", AutoSize = true, Anchor = AnchorStyles.Left };
-    private readonly Label _hint = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(420, 0) };
+    private readonly Label _hint = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(440, 0) };
     private readonly Button _go;
-
-    public VaultSession? Session { get; private set; }
-    public SyncResult? OpenResult { get; private set; }
-    public AppSettings Settings => _settings;
-
     private readonly Button _hello;
     private QuickUnlockRecord? _record;
     private bool _autoPrompted;
+
+    public VaultSession? Session { get; private set; }
+    public SyncResult? OpenResult { get; private set; }
+    public VaultProfile? Vault => _vault;
 
     public UnlockForm(AppSettings settings)
     {
@@ -39,8 +43,10 @@ internal sealed class UnlockForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        MinimumSize = new Size(500, 0);
 
         var g = Ui.Grid();
+        Ui.Row(g, "Vault:", _vaultList);
         g.Controls.Add(_mode); g.SetColumnSpan(_mode, 2);
         g.Controls.Add(_where); g.SetColumnSpan(_where, 2);
         Ui.Row(g, "Master password:", _pw);
@@ -50,44 +56,102 @@ internal sealed class UnlockForm : Form
         g.Controls.Add(_hint); g.SetColumnSpan(_hint, 2);
 
         _go = Ui.Button("Unlock", async (_, _) => await GoAsync());
-        var storageBtn = Ui.Button("Storage…", async (_, _) => await ChangeStorageAsync());
         _hello = Ui.Button("Windows Hello", async (_, _) => await HelloAsync());
         _hello.Visible = false;
+        var manage = Ui.Button("Manage vaults…", async (_, _) => await ManageAsync());
         var quit = Ui.Button("Quit", result: DialogResult.Cancel);
         AcceptButton = _go; CancelButton = quit;
+        _vaultList.SelectedIndexChanged += async (_, _) =>
+        {
+            if (_loadingList || _vaultList.SelectedIndex < 0) return;
+            var chosen = _settings.Profiles.Vaults[_vaultList.SelectedIndex];
+            if (chosen.Id != _vault?.Id) await SelectAsync(chosen);
+        };
 
         Controls.Add(g);
         var buttons = Ui.Buttons(_go, quit);
         buttons.Controls.Add(_hello);
-        buttons.Controls.Add(storageBtn);
+        buttons.Controls.Add(manage);
         Controls.Add(buttons);
-        Shown += async (_, _) => await DetectAsync();
+        Shown += async (_, _) =>
+        {
+            if (_settings.Profiles.Vaults.Count == 0) await ManageAsync(firstRun: true);
+            else await LoadListAsync(_settings.Profiles.LastVault);
+        };
+    }
+
+    private async Task LoadListAsync(VaultProfile? select)
+    {
+        var vaults = _settings.Profiles.Vaults;
+        _loadingList = true;
+        _vaultList.Items.Clear();
+        foreach (var v in vaults) _vaultList.Items.Add(v.Name);
+        _loadingList = false;
+        if (vaults.Count == 0)
+        {
+            _vault = null; _storage = null;
+            _mode.Text = "No vaults yet";
+            _where.Text = "";
+            _hint.Text = "Use Manage vaults… to add one.";
+            _go.Enabled = _pw.Enabled = false;
+            _confirm.Visible = _confirmLabel.Visible = _hello.Visible = false;
+            return;
+        }
+        var target = select is not null ? _settings.Profiles.Vault(select.Id) ?? vaults[0] : vaults[0];
+        _loadingList = true;
+        _vaultList.SelectedIndex = vaults.IndexOf(target);
+        _loadingList = false;
+        await SelectAsync(target);
+    }
+
+    private async Task SelectAsync(VaultProfile v)
+    {
+        _vault = v;
+        _record = null;
+        _hello.Visible = false;
+        _pw.Clear(); _confirm.Clear();
+        _settings.Profiles.LastVaultId = v.Id;
+        _settings.Save();
+        await DetectAsync();
     }
 
     private async Task DetectAsync()
     {
+        if (_vault is not { } v) return;
+        var version = ++_detectVersion;
         SetBusy(true, "Connecting…");
-        (_storage, var error) = _settings.CreateStorage();
-        _where.Text = _storage?.DisplayName ?? error;
-        if (_storage is null) { SetBusy(false, ""); _go.Enabled = false; return; }
+        _mode.Text = v.Name;
+        _where.Text = v.Location;
+        (_storage, var error) = await StorageFactory.CreateAsync(v, _settings.Profiles, _settings.SecretStore);
+        if (_storage is null) { SetBusy(false, error); _go.Enabled = false; return; }
         try
         {
-            _creating = !await VaultSession.ExistsAsync(_storage, _settings.CachePath);
-            SetMode();
+            var exists = await VaultSession.ExistsAsync(_storage, AppSettings.CachePath(v));
+            if (version != _detectVersion) return;
+            _creating = !exists;
+            _mode.Text = _creating ? $"Create \"{v.Name}\"" : $"Unlock \"{v.Name}\"";
+            _go.Text = _creating ? "Create" : "Unlock";
+            _confirm.Visible = _confirmLabel.Visible = _creating;
+            SetBusy(false, _creating
+                ? $"No vault file there yet. Choose a strong master password for this vault (at least {MinMasterLength} characters; " +
+                  "4–6 random words is ideal). It cannot be recovered. (If this vault exists on another device, check the location matches.)"
+                : "");
+            _go.Enabled = _pw.Enabled = true;
+            _pw.Focus();
+            if (!_creating) await PrepareHelloAsync();
         }
         catch (Exception ex)
         {
-            _hint.Text = Ui.Describe(ex);
+            if (version != _detectVersion) return;
+            SetBusy(false, Ui.Describe(ex));
             _go.Enabled = false;
         }
-        finally { SetBusy(false, null); _pw.Focus(); }
-        if (_storage is not null && !_creating) await PrepareHelloAsync();
     }
 
     /// <summary>Shows the Windows Hello option when it is set up for this vault, and prompts automatically once.</summary>
     private async Task PrepareHelloAsync()
     {
-        _record = await HelloUnlock.IsAvailableAsync() ? HelloUnlock.Load(_settings) : null;
+        _record = _vault is not null && await HelloUnlock.IsAvailableAsync() ? HelloUnlock.Load(_settings, _vault) : null;
         _hello.Visible = false;
         if (_record is null) return;
         if (_record.PasswordDue(DateTimeOffset.UtcNow))
@@ -103,7 +167,8 @@ internal sealed class UnlockForm : Form
 
     private async Task HelloAsync()
     {
-        if (_storage is null || _record is null) return;
+        if (_storage is null || _vault is null || _record is null) return;
+        var vault = _vault;
         SetBusy(true, "Waiting for Windows Hello…");
         byte[]? key = null;
         try
@@ -111,12 +176,12 @@ internal sealed class UnlockForm : Form
             key = await HelloUnlock.UnlockAsync(_record);
             if (key is null) { SetBusy(false, ""); _pw.Focus(); return; }   // cancelled: use the password
             SetBusy(true, "Unlocking…");
-            (Session, OpenResult) = await VaultSession.OpenWithKeyAsync(_storage, _settings.CachePath, key, _record.SaltBytes);
+            (Session, OpenResult) = await VaultSession.OpenWithKeyAsync(_storage, AppSettings.CachePath(vault), key, _record.SaltBytes);
             DialogResult = DialogResult.OK;
         }
         catch (Exception ex) when (ex is QuickUnlockOutdatedException or QuickUnlockFailedException)
         {
-            await HelloUnlock.DisableAsync(_settings);
+            await HelloUnlock.DisableAsync(_settings, vault);
             _record = null; _hello.Visible = false;
             SetBusy(false, ex.Message);
             _pw.Focus();
@@ -129,51 +194,39 @@ internal sealed class UnlockForm : Form
         }
     }
 
-    /// <summary>After a master-password unlock: refresh the 14-day reminder, or offer Windows Hello once.</summary>
-    private async Task AfterPasswordUnlockAsync(VaultSession session)
+    /// <summary>After a master-password unlock: refresh the 14-day reminder, or offer Windows Hello once per vault.</summary>
+    private async Task AfterPasswordUnlockAsync(VaultProfile vault, VaultSession session)
     {
         try
         {
             if (!await HelloUnlock.IsAvailableAsync()) return;
-            var record = HelloUnlock.Load(_settings);
+            var record = HelloUnlock.Load(_settings, vault);
             if (record is not null)
             {
-                if (record.SaltBytes.AsSpan().SequenceEqual(session.KeySalt)) { HelloUnlock.TouchPasswordUnlock(_settings, record); return; }
-                await HelloUnlock.DisableAsync(_settings);   // saved for an older master password
+                if (record.SaltBytes.AsSpan().SequenceEqual(session.KeySalt)) { HelloUnlock.TouchPasswordUnlock(_settings, vault, record); return; }
+                await HelloUnlock.DisableAsync(_settings, vault);   // saved for an older master password
             }
-            if (_settings.QuickUnlockOffered) return;
-            _settings.QuickUnlockOffered = true;
+            if (!_settings.QuickUnlockOffered.Add(vault.Id)) return;
             _settings.Save();
-            if (MessageBox.Show(this, "Unlock with Windows Hello (face, fingerprint or PIN) next time?\n\n" +
+            if (MessageBox.Show(this, $"Unlock \"{vault.Name}\" with Windows Hello (face, fingerprint or PIN) next time?\n\n" +
                                       "Your master password is still needed every 14 days.",
                     "Faster unlock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            await EnableHelloAsync(_settings, session, this);
+            await EnableHelloAsync(_settings, vault, session);
         }
         catch (Exception ex) { Ui.Error(this, ex); }
     }
 
-    internal static async Task<bool> EnableHelloAsync(AppSettings settings, VaultSession session, IWin32Window owner)
+    internal static async Task<bool> EnableHelloAsync(AppSettings settings, VaultProfile vault, VaultSession session)
     {
         var key = session.ExportKey();
-        try { return await HelloUnlock.EnableAsync(settings, key, session.KeySalt); }
+        try { return await HelloUnlock.EnableAsync(settings, vault, key, session.KeySalt); }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
-    }
-
-    private void SetMode()
-    {
-        _mode.Text = _creating ? "Create a new vault" : "Unlock your vault";
-        _go.Text = _creating ? "Create" : "Unlock";
-        _confirm.Visible = _confirmLabel.Visible = _creating;
-        _hint.Text = _creating
-            ? $"Choose a strong master password (at least {MinMasterLength} characters; a passphrase of 4–6 random words is ideal). " +
-              "It cannot be recovered — if you forget it, the vault is lost."
-            : "";
-        _go.Enabled = true;
     }
 
     private async Task GoAsync()
     {
-        if (_storage is null) return;
+        if (_storage is null || _vault is null) return;
+        var vault = _vault;
         var pw = _pw.Text;
         if (_creating)
         {
@@ -187,15 +240,16 @@ internal sealed class UnlockForm : Form
         {
             if (_creating)
             {
-                Session = await VaultSession.CreateAsync(_storage, _settings.CachePath, pw);
-                OpenResult = new SyncResult(SyncState.Synced, $"Created new vault in {_storage.DisplayName}.");
+                if (vault.Kind == ProviderKind.LocalFile) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(vault.LocalPath))!);
+                Session = await VaultSession.CreateAsync(_storage, AppSettings.CachePath(vault), pw);
+                OpenResult = new SyncResult(SyncState.Synced, $"Created \"{vault.Name}\" in {_storage.DisplayName}.");
             }
             else
             {
-                (Session, OpenResult) = await VaultSession.OpenAsync(_storage, _settings.CachePath, pw);
+                (Session, OpenResult) = await VaultSession.OpenAsync(_storage, AppSettings.CachePath(vault), pw);
             }
             _pw.Clear(); _confirm.Clear();
-            await AfterPasswordUnlockAsync(Session);
+            await AfterPasswordUnlockAsync(vault, Session);
             DialogResult = DialogResult.OK;
         }
         catch (VaultAuthenticationException)
@@ -207,12 +261,12 @@ internal sealed class UnlockForm : Form
         finally { SetBusy(false, null); }
     }
 
-    private async Task ChangeStorageAsync()
+    private async Task ManageAsync(bool firstRun = false)
     {
-        using var f = new StorageForm(_settings);
-        if (f.ShowDialog(this) != DialogResult.OK) return;
-        _settings = f.Result;
-        await DetectAsync();
+        using var f = new ManageForm(_settings);
+        if (firstRun) f.Text = "Welcome – add your first vault";
+        f.ShowDialog(this);
+        await LoadListAsync(f.AddedVault ?? _vault);
     }
 
     private void SetBusy(bool busy, string? text)

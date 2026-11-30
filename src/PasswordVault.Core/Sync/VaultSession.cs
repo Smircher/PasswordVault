@@ -17,7 +17,7 @@ public sealed record SyncResult(SyncState State, string Message, bool MergedRemo
 /// </summary>
 public sealed class VaultSession : IDisposable
 {
-    private readonly IVaultStorage _storage;
+    private IVaultStorage _storage;
     private readonly string _cachePath;
     private byte[] _key;
     private KdfParams _kdf;
@@ -70,6 +70,40 @@ public sealed class VaultSession : IDisposable
             if (!CryptographicOperations.FixedTimeEquals(kdf.Salt, keySalt)) throw new QuickUnlockOutdatedException();
             return Task.FromResult(key.ToArray());
         }, ct);
+
+    /// <summary>
+    /// Copies the vault to <paramref name="target"/>, reads the copy back and decrypts it to prove it is intact,
+    /// then makes the target this session's storage. The original file is left untouched as a backup.
+    /// Refuses to overwrite an existing file at the target.
+    /// </summary>
+    public async Task<SyncResult> MoveToAsync(IVaultStorage target, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var blob = VaultCrypto.Encrypt(Data, _key, _kdf);
+        try { await target.UploadAsync(blob, expectedRevision: null, ct); }
+        catch (StorageConflictException)
+        {
+            throw new StorageException("There is already a vault file at the new location. Choose a different file name or path.");
+        }
+
+        var check = await target.DownloadAsync(ct)
+                    ?? throw new StorageException("The copy could not be read back from the new storage, so the vault was not moved.");
+        VaultData copy;
+        try { copy = VaultCrypto.Decrypt(check.Data, _key); }
+        catch (Exception ex) when (ex is VaultAuthenticationException or VaultFormatException)
+        {
+            throw new StorageException("The copy at the new location is damaged, so the vault was not moved.", ex);
+        }
+        if (copy.Entries.Count != Data.Entries.Count)
+            throw new StorageException("The copy at the new location does not match, so the vault was not moved.");
+
+        var from = _storage.DisplayName;
+        _storage = target;
+        _revision = check.Revision;
+        _pendingUpload = false;
+        WriteCache(check.Data);
+        return new SyncResult(SyncState.Synced, $"Moved to {target.DisplayName}. The original at {from} was kept as a backup.");
+    }
 
     /// <summary>A copy of the vault key, for quick unlock to wrap with a hardware-bound key. Caller must wipe it.</summary>
     public byte[] ExportKey()

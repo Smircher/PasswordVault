@@ -16,21 +16,14 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
 
-        if (Settings.Provider is null)
-        {
-            using var setup = new StorageForm(Settings);
-            if (setup.ShowDialog() != DialogResult.OK) return;
-            Settings = setup.Result;
-        }
 
         // Unlock → main window → (lock) → unlock again …
         while (true)
         {
             using var unlock = new UnlockForm(Settings);
-            if (unlock.ShowDialog() != DialogResult.OK || unlock.Session is null) return;
-            Settings = unlock.Settings;
+            if (unlock.ShowDialog() != DialogResult.OK || unlock.Session is null || unlock.Vault is null) return;
 
-            using var main = new MainForm(unlock.Session, unlock.OpenResult!, Settings);
+            using var main = new MainForm(unlock.Session, unlock.OpenResult!, Settings, unlock.Vault);
             Application.Run(main);
             if (!main.LockRequested) return;
         }

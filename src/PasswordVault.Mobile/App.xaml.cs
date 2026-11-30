@@ -1,5 +1,7 @@
+using PasswordVault.Core.Profiles;
 using PasswordVault.Core.Sync;
 using PasswordVault.Mobile.Pages;
+using PasswordVault.Mobile.Services;
 
 namespace PasswordVault.Mobile;
 
@@ -7,7 +9,6 @@ public partial class App : Application
 {
     private static Window? _window;
     private static VaultSession? _session;
-    private static MobileSettings? _settings;
     private static DateTime? _backgroundedAt;
 
     public App()
@@ -23,8 +24,8 @@ public partial class App : Application
         _window.Stopped += (_, _) => _backgroundedAt = DateTime.UtcNow;
         _window.Resumed += (_, _) =>
         {
-            if (_session is not null && _backgroundedAt is { } t && _settings is not null &&
-                DateTime.UtcNow - t > TimeSpan.FromSeconds(_settings.LockAfterSeconds))
+            if (_session is not null && _backgroundedAt is { } t &&
+                DateTime.UtcNow - t > TimeSpan.FromSeconds(Profiles.LockAfterSeconds))
                 Lock();
             _backgroundedAt = null;
         };
@@ -35,25 +36,19 @@ public partial class App : Application
 
     private static async Task StartAsync()
     {
-        _settings = await MobileSettings.LoadAsync();
-        if (_settings.Provider is null)
-        {
-            var nav = new NavigationPage();
-            await nav.PushAsync(new StoragePage(_settings, s => { _settings = s; ShowUnlock(); return Task.CompletedTask; }));
-            Show(nav);
-        }
-        else ShowUnlock();
+        await Profiles.LoadAsync();
+        ShowUnlock();
     }
 
-    private static void ShowUnlock() => Show(new NavigationPage(new UnlockPage(_settings!)));
+    private static void ShowUnlock() => Show(new NavigationPage(new UnlockPage()));
 
-    public static void ShowVault(VaultSession session, SyncResult result, MobileSettings settings)
+    public static void ShowVault(VaultSession session, SyncResult result, VaultProfile vault)
     {
-        _session = session; _settings = settings;
-        Show(new NavigationPage(new VaultPage(session, result, settings)));
+        _session = session;
+        Show(new NavigationPage(new VaultPage(session, result, vault)));
     }
 
-    /// <summary>Wipes the in-memory key and entries and returns to the unlock screen.</summary>
+    /// <summary>Wipes the in-memory key and entries and returns to the unlock screen (where another vault can be picked).</summary>
     public static void Lock()
     {
         if (_window?.Page is NavigationPage { RootPage: VaultPage { Busy: true } vault })
@@ -63,7 +58,7 @@ public partial class App : Application
         }
         _session?.Dispose();
         _session = null;
-        if (_settings is not null) ShowUnlock();
+        ShowUnlock();
     }
 
     private static void Show(Page page)

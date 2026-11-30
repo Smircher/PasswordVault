@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using PasswordVault.Core.Crypto;
+using PasswordVault.Core.Profiles;
 using Windows.Security.Credentials;
 using Windows.Security.Cryptography;
 
@@ -24,17 +25,18 @@ internal static class HelloUnlock
         catch (Exception) { return false; }
     }
 
-    public static QuickUnlockRecord? Load(AppSettings s) => QuickUnlockRecord.FromJson(AppSettings.Unprotect(s.QuickUnlockProtected));
+    public static QuickUnlockRecord? Load(AppSettings s, VaultProfile v) =>
+        QuickUnlockRecord.FromJson(s.Secrets.TryGetValue(v.QuickUnlockKey, out var blob) ? AppSettings.Unprotect(blob) : null);
 
-    /// <summary>Creates the Hello key (prompts), then saves the wrapped vault key. False if the user cancelled.</summary>
-    public static async Task<bool> EnableAsync(AppSettings s, byte[] vaultKey, byte[] vaultSalt)
+    /// <summary>Uses (or first creates) the Hello key – prompts – then saves this vault's wrapped key. False if cancelled.</summary>
+    public static async Task<bool> EnableAsync(AppSettings s, VaultProfile v, byte[] vaultKey, byte[] vaultSalt)
     {
         var secret = await SignAsync(create: true);
         if (secret is null) return false;
         try
         {
             var record = QuickUnlockRecord.Wrap(vaultKey, vaultSalt, secret, DateTimeOffset.UtcNow);
-            s.QuickUnlockProtected = AppSettings.Protect(record.ToJson());
+            s.Secrets[v.QuickUnlockKey] = AppSettings.Protect(record.ToJson())!;
             s.Save();
             return true;
         }
@@ -54,17 +56,19 @@ internal static class HelloUnlock
         finally { CryptographicOperations.ZeroMemory(secret); }
     }
 
-    public static void TouchPasswordUnlock(AppSettings s, QuickUnlockRecord record)
+    public static void TouchPasswordUnlock(AppSettings s, VaultProfile v, QuickUnlockRecord record)
     {
         record.LastPasswordUnlockUtc = DateTimeOffset.UtcNow;
-        s.QuickUnlockProtected = AppSettings.Protect(record.ToJson());
+        s.Secrets[v.QuickUnlockKey] = AppSettings.Protect(record.ToJson())!;
         s.Save();
     }
 
-    public static async Task DisableAsync(AppSettings s)
+    /// <summary>Turns Hello unlock off for one vault; the Hello key itself is deleted once no vault uses it.</summary>
+    public static async Task DisableAsync(AppSettings s, VaultProfile v)
     {
-        s.QuickUnlockProtected = null;
+        s.Secrets.Remove(v.QuickUnlockKey);
         s.Save();
+        if (s.Profiles.Vaults.Any(x => x.Id != v.Id && s.Secrets.ContainsKey(x.QuickUnlockKey))) return;
         try { await KeyCredentialManager.DeleteAsync(Account); } catch (Exception) { }
     }
 
@@ -74,9 +78,10 @@ internal static class HelloUnlock
         _ = BringHelloToFrontAsync(focus.Token);
         try
         {
-            var opened = create
-                ? await KeyCredentialManager.RequestCreateAsync(Account, KeyCredentialCreationOption.ReplaceExisting)
-                : await KeyCredentialManager.OpenAsync(Account);
+            // Never replace an existing Hello key: other vaults' records were wrapped with its signature.
+            var opened = await KeyCredentialManager.OpenAsync(Account);
+            if (create && opened.Status == KeyCredentialStatus.NotFound)
+                opened = await KeyCredentialManager.RequestCreateAsync(Account, KeyCredentialCreationOption.FailIfExists);
             switch (opened.Status)
             {
                 case KeyCredentialStatus.Success: break;

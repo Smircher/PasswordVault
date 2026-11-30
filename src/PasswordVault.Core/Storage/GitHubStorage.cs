@@ -33,6 +33,16 @@ public sealed class GitHubStorage : IVaultStorage
     private string ContentsUrl => $"repos/{Uri.EscapeDataString(_owner)}/{Uri.EscapeDataString(_repo)}/contents/" +
                                   string.Join('/', _path.Split('/').Select(Uri.EscapeDataString));
 
+    /// <summary>Checks a token works and returns the GitHub username it belongs to.</summary>
+    public static async Task<string> GetLoginAsync(string token, HttpClient? http = null, CancellationToken ct = default)
+    {
+        var gh = new GitHubStorage("-", "-", "-", "main", token, http);
+        using var resp = await gh._http.GetAsync("user", ct);
+        await EnsureOk(resp, ct);
+        var user = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        return user.TryGetProperty("login", out var login) ? login.GetString() ?? "" : "";
+    }
+
     /// <summary>Checks the token can reach the repo and warns if it is public.</summary>
     public async Task<string?> VerifyAsync(CancellationToken ct = default)
     {

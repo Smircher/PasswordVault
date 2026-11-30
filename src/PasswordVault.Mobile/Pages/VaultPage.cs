@@ -1,4 +1,5 @@
 using PasswordVault.Core.Model;
+using PasswordVault.Core.Profiles;
 using PasswordVault.Core.Storage;
 using PasswordVault.Core.Sync;
 using PasswordVault.Mobile.Services;
@@ -9,7 +10,7 @@ namespace PasswordVault.Mobile.Pages;
 public sealed class VaultPage : ContentPage
 {
     private readonly VaultSession _session;
-    private readonly MobileSettings _settings;
+    private readonly VaultProfile _vault;
     private readonly SearchBar _search = new() { Placeholder = "Search" };
     private readonly CollectionView _list = new() { SelectionMode = SelectionMode.None };
     private readonly Label _status = new() { FontSize = 12, Padding = new Thickness(16, 6), LineBreakMode = LineBreakMode.TailTruncation };
@@ -18,18 +19,19 @@ public sealed class VaultPage : ContentPage
     public bool Busy { get; private set; }
     public bool LockPending { get; set; }
 
-    public VaultPage(VaultSession session, SyncResult openResult, MobileSettings settings)
+    public VaultPage(VaultSession session, SyncResult openResult, VaultProfile vault)
     {
-        _session = session; _settings = settings;
-        Title = "Password Vault";
+        _session = session; _vault = vault;
+        Title = vault.Name;
 
         ToolbarItems.Add(new ToolbarItem("Add", null, async () => await EditAsync(null)));
         ToolbarItems.Add(new ToolbarItem("Lock", null, App.Lock));
         ToolbarItems.Add(new ToolbarItem("Sync now", null, async () => await RunAsync(() => _session.RefreshAsync())) { Order = ToolbarItemOrder.Secondary });
         ToolbarItems.Add(new ToolbarItem("Change master password", null, async () => await ChangeMasterAsync()) { Order = ToolbarItemOrder.Secondary });
         if (BiometricUnlock.IsAvailable)
-            ToolbarItems.Add(new ToolbarItem("Fingerprint / face unlock…", null, async () => await ToggleBiometricAsync()) { Order = ToolbarItemOrder.Secondary });
-        ToolbarItems.Add(new ToolbarItem("Storage settings", null, async () => await ChangeStorageAsync()) { Order = ToolbarItemOrder.Secondary });
+            ToolbarItems.Add(new ToolbarItem("Fingerprint unlock…", null, async () => await ToggleBiometricAsync()) { Order = ToolbarItemOrder.Secondary });
+        ToolbarItems.Add(new ToolbarItem("Move vault to another storage…", null, async () => await MoveAsync()) { Order = ToolbarItemOrder.Secondary });
+        ToolbarItems.Add(new ToolbarItem("Switch vault", null, App.Lock) { Order = ToolbarItemOrder.Secondary });
 
         _list.ItemTemplate = new DataTemplate(() =>
         {
@@ -42,8 +44,8 @@ public sealed class VaultPage : ContentPage
             {
                 if (((Button)s!).BindingContext is VaultEntry e && e.Password != "")
                 {
-                    _ = SecureClipboard.CopyAsync(e.Password, _settings.ClipboardClearSeconds);
-                    _status.Text = $"Password copied – clears in {_settings.ClipboardClearSeconds}s.";
+                    _ = SecureClipboard.CopyAsync(e.Password, Profiles.ClipboardClearSeconds);
+                    _status.Text = $"Password copied – clears in {Profiles.ClipboardClearSeconds}s.";
                 }
             };
             var row = new Grid { Padding = new Thickness(16, 10, 8, 10), ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) } };
@@ -84,7 +86,7 @@ public sealed class VaultPage : ContentPage
     {
         if (Busy) return;
         var isNew = existing is null;
-        await Navigation.PushAsync(new EntryPage(existing ?? new VaultEntry(), isNew, _settings.ClipboardClearSeconds,
+        await Navigation.PushAsync(new EntryPage(existing ?? new VaultEntry(), isNew, Profiles.ClipboardClearSeconds,
             save: async e =>
             {
                 var i = _session.Data.Entries.FindIndex(x => x.Id == e.Id);
@@ -147,43 +149,68 @@ public sealed class VaultPage : ContentPage
 
     private async Task ToggleBiometricAsync()
     {
-        var record = await BiometricUnlock.LoadAsync();
+        var record = await BiometricUnlock.LoadAsync(_vault);
         if (record is not null)
         {
-            if (await DisplayAlertAsync("Fingerprint / face unlock", "Biometric unlock is on for this phone.", "Turn off", "Keep on"))
+            if (await DisplayAlertAsync("Fingerprint unlock", $"Fingerprint unlock is on for \"{_vault.Name}\" on this phone.", "Turn off", "Keep on"))
             {
-                BiometricUnlock.Disable();
-                _status.Text = "Biometric unlock turned off.";
+                await BiometricUnlock.DisableAsync(_vault);
+                _status.Text = "Fingerprint unlock turned off.";
             }
             return;
         }
-        if (!await DisplayAlertAsync("Fingerprint / face unlock",
-                "Unlock with your fingerprint or face instead of typing the master password. The vault key is kept in this phone's " +
-                "secure hardware and only released after a biometric check. Adding a new fingerprint turns this off automatically. " +
+        if (!await DisplayAlertAsync("Fingerprint unlock",
+                "Unlock this vault with your fingerprint instead of typing the master password. The vault key is kept in this phone's " +
+                "secure hardware and only released after a fingerprint check. Adding a new fingerprint turns this off automatically. " +
                 "Your master password is still needed every 14 days.", "Turn on", "Cancel")) return;
         try
         {
-            _status.Text = await Pages.UnlockPage.EnableBiometricAsync(_session) ? "Biometric unlock turned on." : "Biometric unlock not turned on.";
+            _status.Text = await UnlockPage.EnableBiometricAsync(_vault, _session) ? "Fingerprint unlock turned on." : "Fingerprint unlock not turned on.";
         }
         catch (Exception ex) { await Ui.Error(this, ex); }
     }
 
-    /// <summary>If the vault key changed (master password changed here or on another device), a saved biometric key no longer fits.</summary>
+    /// <summary>If the vault key changed (master password changed here or on another device), a saved fingerprint key no longer fits.</summary>
     private async Task DropOutdatedBiometricAsync()
     {
-        var record = await BiometricUnlock.LoadAsync();
+        var record = await BiometricUnlock.LoadAsync(_vault);
         if (record is not null && !record.SaltBytes.AsSpan().SequenceEqual(_session.KeySalt))
         {
-            BiometricUnlock.Disable();
-            await DisplayAlertAsync("Fingerprint / face unlock",
-                "The master password changed, so biometric unlock was turned off. You can turn it on again from the menu.", "OK");
+            await BiometricUnlock.DisableAsync(_vault);
+            await DisplayAlertAsync("Fingerprint unlock",
+                "The master password changed, so fingerprint unlock was turned off. You can turn it on again from the menu.", "OK");
         }
     }
 
-    private async Task ChangeStorageAsync()
-    {
-        if (!await DisplayAlertAsync("Storage settings", "Changing storage locks the vault. Continue?", "Continue", "Cancel")) return;
-        App.Lock();
-        // The unlock page offers storage settings.
-    }
+    /// <summary>Copy the vault to another storage, verify it, then use it from there. The original stays as a backup.</summary>
+    private Task MoveAsync() =>
+        Navigation.PushAsync(new VaultEditPage(VaultEditMode.Move, _vault, async target =>
+        {
+            var (storage, error) = await StorageFactory.CreateAsync(target, Profiles.Store, Profiles.Secrets);
+            if (storage is null) { await DisplayAlertAsync("Move vault", error ?? "Storage unavailable.", "OK"); return; }
+            if (Busy) return;
+            Busy = true;
+            _status.Text = "Moving vault…";
+            try
+            {
+                if (target.Kind == ProviderKind.LocalFile) Directory.CreateDirectory(Path.GetDirectoryName(target.LocalPath)!);
+                var result = await _session.MoveToAsync(storage);
+                _vault.SetLocationFrom(target);       // same vault id: offline copy and fingerprint unlock carry over
+                if (Profiles.Store.Vault(_vault.Id) is { } stored && !ReferenceEquals(stored, _vault)) stored.SetLocationFrom(target);
+                Profiles.Save();
+                await Navigation.PopAsync();
+                ShowResult(result);
+                await DisplayAlertAsync("Vault moved", result.Message, "OK");
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "Not moved – the vault is still where it was.";
+                await Ui.Error(this, ex);
+            }
+            finally
+            {
+                Busy = false;
+                if (LockPending) App.Lock();
+            }
+        }));
 }
