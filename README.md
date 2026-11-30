@@ -123,12 +123,18 @@ The APK is written to `src/PasswordVault.Mobile/bin/Release/net10.0-android/andr
 
 | Area | Tested |
 |---|---|
-| Crypto, tamper detection, merge, multi-device sync, offline mode | Automated tests (33) |
+| Crypto, tamper detection, merge, multi-device sync, offline mode, quick-unlock key handling | Automated tests (38) |
 | GitHub / Dropbox adapters | Against simulated HTTP responses only |
 | Windows app | Run by hand: create, unlock, wrong password, add entry |
-| Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock |
+| Android app | Emulator (Android 11): setup, create, wrong password, unlock, add entry, lock, 30 s auto-lock, light and dark theme |
+| Android fingerprint unlock | Emulator with simulated fingerprints: enable, unlock, wrong finger rejected, fallback to password, turned off when a new fingerprint is enrolled |
+| Android release build | Installed and launched on a Galaxy S25 Ultra (Android 17) |
 | PC ⇄ phone format | A vault created on Android decrypts with the PC code |
-| Real GitHub / Dropbox / Google accounts, real phone | **Not yet** |
+| Windows Hello unlock | **Not yet** – builds, not yet run with a real Hello prompt |
+| Fingerprint unlock on a real phone | **Not yet** |
+| Real GitHub / Dropbox / Google accounts | **Not yet** |
+
+This project has **not** had an independent security audit. Review the code before trusting it with important secrets.
 
 ## Keyboard shortcuts (Windows)
 
