@@ -62,6 +62,18 @@ End-to-end UI test of the Windows app (first run, vaults, entries, every popup, 
 pwsh -File tests/ui/WindowsUiTest.ps1
 ```
 
+End-to-end UI test of the Android app on an emulator or a phone with USB/wireless debugging. It installs a **separate** test copy ("PV UI test", package `local.passwordvault.uitest`), so the real app and its data are never touched, drives it with `adb` + `uiautomator`, and uninstalls it afterwards. Fingerprint unlock is included on emulators (simulated fingers). Don't use the device while it runs.
+
+```powershell
+dotnet build src/PasswordVault.Mobile -f net10.0-android -c Debug -p:RuntimeIdentifier=android-arm64 -p:EmbedAssembliesIntoApk=true -p:ApplicationId=local.passwordvault.uitest "-p:ApplicationTitle=PV UI test" -o artifacts/uitest-arm64
+```
+
+```powershell
+pwsh -File tests/ui/AndroidUiTest.ps1 -Device <serial from adb devices> -Apk artifacts/uitest-arm64/local.passwordvault.uitest-Signed.apk
+```
+
+(Use `android-x86` / `android-x64` instead of `android-arm64` for an emulator.)
+
 To make a single standalone `.exe` (no .NET install needed on the target PC, ~110 MB) in `publish\`:
 
 ```powershell
