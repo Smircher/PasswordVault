@@ -10,6 +10,9 @@ internal static class Ui
 {
     public static readonly Font Base = new("Segoe UI", 9.75f);
 
+    /// <summary>Sets the control's Name, which UI Automation exposes as its AutomationId (used by the UI test script).</summary>
+    public static T Named<T>(this T control, string name) where T : Control { control.Name = name; return control; }
+
     /// <summary>The exe's own icon (app.ico, set as ApplicationIcon), for window title bars.</summary>
     public static readonly Icon? AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
@@ -46,13 +49,23 @@ internal static class Ui
 
     public static Button Button(string text, EventHandler? click = null, DialogResult result = DialogResult.None)
     {
-        var b = new Button { Text = text, AutoSize = true, MinimumSize = new Size(90, 30), DialogResult = result };
-        if (click is not null) b.Click += click;
+        var b = new Button { Text = text, AutoSize = true, MinimumSize = new Size(90, 30), DialogResult = result };   // accessible name follows Text
+        if (click is not null) b.Click += Deferred(click);
         return b;
     }
 
+    /// <summary>
+    /// Runs a click handler just after the click itself has finished. A handler that opens a popup then never blocks
+    /// the click (keeps the UI responsive to accessibility tools and UI Automation tests).
+    /// </summary>
+    public static EventHandler Deferred(EventHandler handler) => async (s, e) =>
+    {
+        await Task.Yield();
+        handler(s, e);
+    };
+
     public static void Error(IWin32Window? owner, Exception ex) =>
-        MessageBox.Show(owner, Describe(ex), "Password Vault", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        Dialogs.Error(owner, Describe(ex));
 
     public static string Describe(Exception ex) => ex switch
     {

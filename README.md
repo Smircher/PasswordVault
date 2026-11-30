@@ -56,6 +56,12 @@ dotnet test
 dotnet run --project src/PasswordVault.App
 ```
 
+End-to-end UI test of the Windows app (first run, vaults, entries, every popup, copy vault, lock/switch, change password). It runs the app against a throwaway data folder and drives only the app's own windows through UI Automation, with no keyboard or mouse input to other programs:
+
+```powershell
+pwsh -File tests/ui/WindowsUiTest.ps1
+```
+
 To make a single standalone `.exe` (no .NET install needed on the target PC, ~110 MB) in `publish\`:
 
 ```powershell

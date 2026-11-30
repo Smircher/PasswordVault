@@ -14,10 +14,10 @@ internal sealed class MainForm : Form
     private readonly ActivityFilter _activity = new();
     private readonly System.Windows.Forms.Timer _lockTimer = new() { Interval = 5000 };
 
-    private readonly TextBox _search = new() { Dock = DockStyle.Top, PlaceholderText = "Search (Ctrl+F)…" };
+    private readonly TextBox _search = new() { Name = "Search", Dock = DockStyle.Top, PlaceholderText = "Search (Ctrl+F)…" };
     private readonly ListView _list = new()
     {
-        Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
+        Name = "Entries", Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
     };
     private readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripStatusLabel _count = new();
@@ -44,7 +44,7 @@ internal sealed class MainForm : Form
 
         _list.Columns.Add("Title", 220); _list.Columns.Add("Username", 200); _list.Columns.Add("URL", 240);
         _list.Columns.Add("Category", 120); _list.Columns.Add("Modified", 130);
-        _list.DoubleClick += async (_, _) => await EditAsync();
+        _list.DoubleClick += Ui.Deferred(async (_, _) => await EditAsync());
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
         _search.TextChanged += (_, _) => Populate();
 
@@ -60,15 +60,15 @@ internal sealed class MainForm : Form
             Tool("⟳ Sync", async () => await SyncAsync(), "F5"),
         ]);
         var menu = new ToolStripDropDownButton("Vault ▾") { Alignment = ToolStripItemAlignment.Right, ShowDropDownArrow = false };
-        menu.DropDownItems.Add("Change master password…", null, async (_, _) => await ChangeMasterAsync());
-        menu.DropDownItems.Add("Windows Hello unlock…", null, async (_, _) => await ToggleHelloAsync());
-        menu.DropDownItems.Add("Copy vault to another storage…", null, async (_, _) => await CopyAsync());
-        menu.DropDownItems.Add("Switch vault…", null, (_, _) => Lock());
+        menu.DropDownItems.Add("Change master password…", null, Ui.Deferred(async (_, _) => await ChangeMasterAsync()));
+        menu.DropDownItems.Add("Windows Hello unlock…", null, Ui.Deferred(async (_, _) => await ToggleHelloAsync()));
+        menu.DropDownItems.Add("Copy vault to another storage…", null, Ui.Deferred(async (_, _) => await CopyAsync()));
+        menu.DropDownItems.Add("Switch vault…", null, Ui.Deferred((_, _) => Lock()));
         menu.DropDownItems.Add(new ToolStripSeparator());
-        menu.DropDownItems.Add("Lock  (Ctrl+L)", null, (_, _) => Lock());
-        menu.DropDownItems.Add("Quit", null, (_, _) => Close());
+        menu.DropDownItems.Add("Lock  (Ctrl+L)", null, Ui.Deferred((_, _) => Lock()));
+        menu.DropDownItems.Add("Quit", null, Ui.Deferred((_, _) => Close()));
         _tools.Items.Add(menu);
-        _tools.Items.Add(new ToolStripButton("🔒 Lock", null, (_, _) => Lock()) { Alignment = ToolStripItemAlignment.Right });
+        _tools.Items.Add(new ToolStripButton("🔒 Lock", null, Ui.Deferred((_, _) => Lock())) { Alignment = ToolStripItemAlignment.Right });
 
         var status = new StatusStrip();
         status.Items.AddRange([_status, _count]);
@@ -95,7 +95,7 @@ internal sealed class MainForm : Form
     private ToolStripButton Tool(string text, Action action, string shortcut, bool needsSelection = false)
     {
         var b = new ToolStripButton(text) { ToolTipText = shortcut == "" ? text : $"{text} ({shortcut})", Tag = needsSelection };
-        b.Click += (_, _) => action();
+        b.Click += Ui.Deferred((_, _) => action());
         return b;
     }
 
@@ -152,8 +152,8 @@ internal sealed class MainForm : Form
     private async Task DeleteAsync()
     {
         if (Selected is not { } e) return;
-        if (MessageBox.Show(this, $"Delete \"{e.Title}\"? This is synced to all your devices.", "Delete entry",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        if (!Dialogs.Confirm(this, "Delete entry", $"Delete \"{e.Title}\"? This is synced to all your devices.", "Delete", "Cancel",
+                DialogKind.Warning, defaultToNo: true)) return;
         e.MarkDeleted();
         await SaveAsync();
     }
@@ -170,7 +170,7 @@ internal sealed class MainForm : Form
         if (Selected is not { } e || e.Url == "") return;
         var url = e.Url.Contains("://") ? e.Url : "https://" + e.Url;
         if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") Ui.OpenBrowser(u.AbsoluteUri);
-        else MessageBox.Show(this, "Only http and https links are opened.");
+        else Dialogs.Info(this, "Only http and https links are opened.");
     }
 
     private IEnumerable<string> Categories() => _session.Data.Live.Select(e => e.Category);
@@ -226,10 +226,10 @@ internal sealed class MainForm : Form
     {
         var pw = Ui.Prompt(this, "Change master password", "New master password (12+ characters):", secret: true);
         if (pw is null) return;
-        if (pw.Length < 12) { MessageBox.Show(this, "Use at least 12 characters."); return; }
+        if (pw.Length < 12) { Dialogs.Info(this, "Use at least 12 characters."); return; }
         if (Ui.Prompt(this, "Change master password", "Type it again:", secret: true) != pw)
         {
-            MessageBox.Show(this, "The passwords do not match."); return;
+            Dialogs.Info(this, "The passwords do not match."); return;
         }
         await RunAsync(() => _session.ChangeMasterPasswordAsync(pw));
     }
@@ -238,25 +238,23 @@ internal sealed class MainForm : Form
     {
         if (!await HelloUnlock.IsAvailableAsync())
         {
-            MessageBox.Show(this, "Windows Hello isn't set up on this PC. Set up a Hello PIN, face or fingerprint in Windows Settings → Accounts → Sign-in options first.",
-                "Windows Hello unlock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Dialogs.Info(this, "Windows Hello isn't set up on this PC. Set up a Hello PIN, face or fingerprint in Windows Settings → Accounts → Sign-in options first.",
+                "Windows Hello unlock");
             return;
         }
         if (HelloUnlock.Load(_settings, _vault) is not null)
         {
-            if (MessageBox.Show(this, $"Windows Hello unlock is on for \"{_vault.Name}\" on this PC. Turn it off?", "Windows Hello unlock",
-                    MessageBoxButtons.YesNo) == DialogResult.Yes)
+            if (Dialogs.Confirm(this, "Windows Hello unlock", $"Windows Hello unlock is on for \"{_vault.Name}\" on this PC. Turn it off?", "Turn off", "Keep on"))
             {
                 await HelloUnlock.DisableAsync(_settings, _vault);
                 _status.Text = "Windows Hello unlock turned off.";
             }
             return;
         }
-        if (MessageBox.Show(this,
+        if (!Dialogs.Confirm(this, "Windows Hello unlock",
                 "Unlock with Windows Hello (face, fingerprint or PIN) instead of typing the master password.\n\n" +
                 "The vault key is protected by a Hello key in this PC's security chip and is only released after Hello confirms it's you. " +
-                "Your master password is still needed every 14 days.\n\nTurn it on?",
-                "Windows Hello unlock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                "Your master password is still needed every 14 days.", "Turn on", "Cancel")) return;
         try
         {
             _status.Text = await UnlockForm.EnableHelloAsync(_settings, _vault, _session)
@@ -273,7 +271,7 @@ internal sealed class MainForm : Form
         if (record is not null && !record.SaltBytes.AsSpan().SequenceEqual(_session.KeySalt))
         {
             await HelloUnlock.DisableAsync(_settings, _vault);
-            MessageBox.Show(this, "The master password changed, so Windows Hello unlock was turned off. You can turn it on again from the Vault menu.",
+            Dialogs.Info(this, "The master password changed, so Windows Hello unlock was turned off. You can turn it on again from the Vault menu.",
                 "Windows Hello unlock");
         }
     }
@@ -290,7 +288,7 @@ internal sealed class MainForm : Form
         var target = f.Result;
         var useCopy = f.UseCopy;
         var (storage, error) = await StorageFactory.CreateAsync(target, _settings.Profiles, _settings.SecretStore);
-        if (storage is null) { MessageBox.Show(this, error, "Copy vault"); return; }
+        if (storage is null) { Dialogs.Info(this, error ?? "Storage unavailable.", "Copy vault", DialogKind.Error); return; }
         if (target.Kind == ProviderKind.LocalFile) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(target.LocalPath))!);
         SyncResult? copied = null;
         await RunAsync(async () =>
@@ -305,8 +303,8 @@ internal sealed class MainForm : Form
             return copied;
         });
         if (copied is not null)
-            MessageBox.Show(this, copied.Message + (useCopy ? "" : "\n\nTo open the backup later, use Manage vaults → Add vault with the same location and master password."),
-                useCopy ? "Vault copied" : "Backup saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Dialogs.Info(this, copied.Message + (useCopy ? "" : "\n\nTo open the backup later, use Manage vaults → Add vault with the same location and master password."),
+                useCopy ? "Vault copied" : "Backup saved");
     }
 
     private void OnKey(object? sender, KeyEventArgs e)
@@ -357,7 +355,7 @@ internal sealed class MainForm : Form
     {
         if (_busy && e.CloseReason == CloseReason.UserClosing)
         {
-            MessageBox.Show(this, "Please wait for the sync to finish.", Text);
+            Dialogs.Info(this, "Please wait for the sync to finish.", Text);
             e.Cancel = true; return;
         }
         base.OnFormClosing(e);

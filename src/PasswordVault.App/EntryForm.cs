@@ -6,10 +6,10 @@ namespace PasswordVault.App;
 /// <summary>Add or edit one entry. Works on a copy; the caller applies it on OK.</summary>
 internal sealed class EntryForm : Form
 {
-    private readonly TextBox _title = new(), _user = new(), _url = new(),
-        _pw = new() { UseSystemPasswordChar = true, Font = new Font("Consolas", 10.5f) },
-        _notes = new() { Multiline = true, Height = 110, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
-    private readonly ComboBox _category = new();
+    private readonly TextBox _title = new() { Name = "EntryTitle" }, _user = new() { Name = "EntryUsername" }, _url = new() { Name = "EntryUrl" },
+        _pw = new() { Name = "EntryPassword", UseSystemPasswordChar = true, Font = new Font("Consolas", 10.5f) },
+        _notes = new() { Name = "EntryNotes", Multiline = true, Height = 110, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
+    private readonly ComboBox _category = new() { Name = "EntryCategory" };
     private readonly NumericUpDown _len = new() { Minimum = 8, Maximum = 128, Value = 20, Width = 60 };
     private readonly CheckBox _symbols = new() { Text = "Symbols", Checked = true, AutoSize = true };
     private readonly Label _strength = new() { AutoSize = true, ForeColor = Color.DimGray };
@@ -87,7 +87,7 @@ internal sealed class EntryForm : Form
 
     private void Accept()
     {
-        if (_title.Text.Trim() == "") { MessageBox.Show(this, "Give the entry a title."); _title.Focus(); return; }
+        if (_title.Text.Trim() == "") { Dialogs.Info(this, "Give the entry a title."); _title.Focus(); return; }
         var changed = Entry.Title != _title.Text.Trim() || Entry.Username != _user.Text || Entry.Password != _pw.Text ||
                       Entry.Url != _url.Text.Trim() || Entry.Category != _category.Text.Trim() || Entry.Notes != _notes.Text;
         Entry.Title = _title.Text.Trim(); Entry.Username = _user.Text; Entry.Password = _pw.Text;

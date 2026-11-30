@@ -12,8 +12,8 @@ internal sealed class AccountForm : Form
     private readonly AppSettings _settings;
     private readonly StorageAccount _account;
     private readonly bool _isNew;
-    private readonly TextBox _name = new(), _token = new() { UseSystemPasswordChar = true }, _appKey = new(), _clientId = new(),
-        _clientSecret = new() { UseSystemPasswordChar = true };
+    private readonly TextBox _name = new() { Name = "AccountName" }, _token = new() { Name = "Token", UseSystemPasswordChar = true }, _appKey = new() { Name = "AppKey" },
+        _clientId = new() { Name = "ClientId" }, _clientSecret = new() { Name = "ClientSecret", UseSystemPasswordChar = true };
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(12, 4, 12, 4), ForeColor = Color.DimGray };
 
     public StorageAccount Account => _account;

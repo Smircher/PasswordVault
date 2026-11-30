@@ -7,14 +7,14 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        ApplicationConfiguration.Initialize();   // before any window, including the "already running" message
+
         using var single = new Mutex(true, @"Local\PasswordVault.SingleInstance", out var first);
         if (!first)
         {
-            MessageBox.Show("Password Vault is already running.", "Password Vault");
+            Dialogs.Info(null, "Password Vault is already running.");
             return;
         }
-
-        ApplicationConfiguration.Initialize();
 
 
         // Unlock → main window → (lock) → unlock again …

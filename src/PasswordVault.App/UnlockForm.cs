@@ -17,13 +17,13 @@ internal sealed class UnlockForm : Form
     private int _detectVersion;   // ignore an older detect's result after the user switched vaults
     private bool _loadingList;
 
-    private readonly ComboBox _vaultList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+    private readonly ComboBox _vaultList = new() { Name = "VaultList", DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
     private readonly Label _where = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(440, 0) };
     private readonly Label _mode = new() { AutoSize = true, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
-    private readonly TextBox _pw = new() { UseSystemPasswordChar = true, Width = 300 };
-    private readonly TextBox _confirm = new() { UseSystemPasswordChar = true };
+    private readonly TextBox _pw = new() { Name = "MasterPassword", UseSystemPasswordChar = true, Width = 300 };
+    private readonly TextBox _confirm = new() { Name = "ConfirmPassword", UseSystemPasswordChar = true };
     private readonly Label _confirmLabel = new() { Text = "Confirm:", AutoSize = true, Anchor = AnchorStyles.Left };
-    private readonly Label _hint = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(440, 0) };
+    private readonly Label _hint = new() { Name = "Hint", AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(440, 0) };
     private readonly Button _go;
     private readonly Button _hello;
     private QuickUnlockRecord? _record;
@@ -215,9 +215,8 @@ internal sealed class UnlockForm : Form
             }
             if (!_settings.QuickUnlockOffered.Add(vault.Id)) return;
             _settings.Save();
-            if (MessageBox.Show(this, $"Unlock \"{vault.Name}\" with Windows Hello (face, fingerprint or PIN) next time?\n\n" +
-                                      "Your master password is still needed every 14 days.",
-                    "Faster unlock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (!Dialogs.Confirm(this, "Faster unlock", $"Unlock \"{vault.Name}\" with Windows Hello (face, fingerprint or PIN) next time?\n\n" +
+                                                    "Your master password is still needed every 14 days.", "Turn on", "Not now")) return;
             await EnableHelloAsync(_settings, vault, session);
         }
         catch (Exception ex) { Ui.Error(this, ex); }

@@ -14,11 +14,12 @@ internal sealed class VaultEditForm : Form
     private readonly AppSettings _settings;
     private readonly VaultEditMode _mode;
     private readonly VaultProfile _vault;
-    private readonly TextBox _name = new();
-    private readonly ComboBox _storage = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly TextBox _ghOwner = new(), _ghRepo = new(), _ghPath = new(), _ghBranch = new(), _dbxPath = new(), _gFile = new(), _local = new();
+    private readonly TextBox _name = new() { Name = "VaultName" };
+    private readonly ComboBox _storage = new() { Name = "StorageChoice", DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly TextBox _ghOwner = new() { Name = "GitHubOwner" }, _ghRepo = new() { Name = "GitHubRepo" }, _ghPath = new() { Name = "GitHubPath" },
+        _ghBranch = new() { Name = "GitHubBranch" }, _dbxPath = new() { Name = "DropboxPath" }, _gFile = new() { Name = "GoogleFile" }, _local = new() { Name = "LocalPath" };
     private readonly TableLayoutPanel _fields = Ui.Grid(3);
-    private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(12, 4, 12, 4), ForeColor = Color.DimGray };
+    private readonly Label _status = new() { Name = "Status", AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(12, 4, 12, 4), ForeColor = Color.DimGray };
     private List<StorageAccount?> _options = new();
 
     /// <summary>Add: the new vault. Copy: a profile carrying the chosen destination. Edit: the vault (possibly removed).</summary>
@@ -157,7 +158,7 @@ internal sealed class VaultEditForm : Form
         if (storage is null) { _status.Text = problem; return null; }
         _status.Text = "Checking the location…";
         if (storage is GitHubStorage gh && await gh.VerifyAsync() is { } warning &&
-            MessageBox.Show(this, warning + "\n\nUse it anyway?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            !Dialogs.Confirm(this, "Public repository", warning + "\n\nUse it anyway?", "Use anyway", "Cancel", DialogKind.Warning, defaultToNo: true))
         {
             _status.Text = ""; return null;
         }
@@ -184,20 +185,12 @@ internal sealed class VaultEditForm : Form
         if (target.LocationKey(_settings.Profiles) == _vault.LocationKey(_settings.Profiles)) { _status.Text = "That's where the vault already is."; return; }
         if (await CheckAsync(target) is not { } ok) return;
         if (ok.Exists) { _status.Text = "There is already a vault file there. Choose another file name or path."; return; }
-        var useIt = new TaskDialogCommandLinkButton("Copy and use the copy from now on",
-            "The vault is used from the new place; the original file stays where it is.");
-        var backup = new TaskDialogCommandLinkButton("Copy as a backup only",
-            "Keep using the vault where it is now; the copy is a snapshot you can open later with Add vault.");
-        var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
-        {
-            Caption = "Copy vault",
-            Heading = $"Copy \"{_vault.Name}\" to {target.Location}",
-            Text = $"The original at {_vault.Location} is not changed.",
-            Icon = TaskDialogIcon.Information,
-            Buttons = { useIt, backup, TaskDialogButton.Cancel },
-        });
-        if (choice != useIt && choice != backup) return;
-        UseCopy = choice == useIt;
+        var choice = Dialogs.Choose(this, "Copy vault", $"Copy \"{_vault.Name}\" to {target.Location}",
+            $"The original at {_vault.Location} is not changed.",
+            ("Copy and use the copy from now on", "The vault is used from the new place; the original file stays where it is."),
+            ("Copy as a backup only", "Keep using the vault where it is now; the copy is a snapshot you can open later with Add vault."));
+        if (choice < 0) return;
+        UseCopy = choice == 0;
         Result = target;
         DialogResult = DialogResult.OK;
     });
@@ -212,8 +205,8 @@ internal sealed class VaultEditForm : Form
 
     private async Task RemoveAsync()
     {
-        if (MessageBox.Show(this, $"Remove \"{_vault.Name}\" from this PC?\n\nThe vault file itself is NOT deleted from {_vault.Location}; you can add it again later.",
-                "Remove vault", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        if (!Dialogs.Confirm(this, "Remove vault", $"Remove \"{_vault.Name}\" from this PC?\n\nThe vault file itself is NOT deleted from {_vault.Location}; you can add it again later.",
+                "Remove", "Cancel", DialogKind.Warning)) return;
         if (_settings.Profiles.Vault(_vault.Id) is { } stored) await _settings.RemoveVaultAsync(stored);
         Removed = true;
         DialogResult = DialogResult.OK;

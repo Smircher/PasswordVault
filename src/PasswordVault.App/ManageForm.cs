@@ -6,8 +6,8 @@ namespace PasswordVault.App;
 internal sealed class ManageForm : Form
 {
     private readonly AppSettings _settings;
-    private readonly ListView _vaults = List(("Vault", 170), ("Stored in", 390));
-    private readonly ListView _accounts = List(("Account", 220), ("Type", 120), ("Vaults", 80));
+    private readonly ListView _vaults = List(("Vault", 170), ("Stored in", 390)).Named("Vaults");
+    private readonly ListView _accounts = List(("Account", 220), ("Type", 120), ("Vaults", 80)).Named("Accounts");
 
     /// <summary>A vault the user just added (to select it on the unlock screen).</summary>
     public VaultProfile? AddedVault { get; private set; }
@@ -41,8 +41,8 @@ internal sealed class ManageForm : Form
         layout.Controls.Add(Row(Ui.Button("Connect account…", (_, _) => ConnectAccount()), Ui.Button("Reconnect / rename…", (_, _) => EditAccount()),
             Ui.Button("Remove…", (_, _) => RemoveAccount())));
 
-        _vaults.DoubleClick += (_, _) => EditVault();
-        _accounts.DoubleClick += (_, _) => EditAccount();
+        _vaults.DoubleClick += Ui.Deferred((_, _) => EditVault());
+        _accounts.DoubleClick += Ui.Deferred((_, _) => EditAccount());
 
         var close = Ui.Button("Close", result: DialogResult.OK);
         AcceptButton = CancelButton = close;
@@ -86,7 +86,7 @@ internal sealed class ManageForm : Form
 
     private void EditVault()
     {
-        if (_vaults.SelectedItems.Count != 1) { MessageBox.Show(this, "Select a vault first."); return; }
+        if (_vaults.SelectedItems.Count != 1) { Dialogs.Info(this, "Select a vault first."); return; }
         using var f = new VaultEditForm(_settings, VaultEditMode.Edit, (VaultProfile)_vaults.SelectedItems[0].Tag!);
         f.ShowDialog(this);
         Refresh2();
@@ -124,7 +124,7 @@ internal sealed class ManageForm : Form
 
     private void EditAccount()
     {
-        if (SelectedAccount() is not { } a) { MessageBox.Show(this, "Select an account first."); return; }
+        if (SelectedAccount() is not { } a) { Dialogs.Info(this, "Select an account first."); return; }
         using var f = new AccountForm(_settings, a, a.Kind);
         f.ShowDialog(this);
         Refresh2();
@@ -132,11 +132,11 @@ internal sealed class ManageForm : Form
 
     private void RemoveAccount()
     {
-        if (SelectedAccount() is not { } a) { MessageBox.Show(this, "Select an account first."); return; }
+        if (SelectedAccount() is not { } a) { Dialogs.Info(this, "Select an account first."); return; }
         var used = _settings.Profiles.VaultsUsing(a).Select(v => v.Name).ToList();
-        if (used.Count > 0) { MessageBox.Show(this, $"These vaults use this account: {string.Join(", ", used)}. Move or remove them first.", "Account in use"); return; }
-        if (MessageBox.Show(this, $"Remove \"{a.Name}\" from this PC? Nothing is deleted from {StorageAccount.KindName(a.Kind)}.", "Remove account",
-                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        if (used.Count > 0) { Dialogs.Info(this, $"These vaults use this account: {string.Join(", ", used)}. Remove them first (or copy them to another account).", "Account in use"); return; }
+        if (!Dialogs.Confirm(this, "Remove account", $"Remove \"{a.Name}\" from this PC? Nothing is deleted from {StorageAccount.KindName(a.Kind)}.",
+                "Remove", "Cancel", DialogKind.Warning)) return;
         _settings.RemoveAccount(a);
         Refresh2();
     }
