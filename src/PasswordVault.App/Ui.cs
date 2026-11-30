@@ -10,6 +10,9 @@ internal static class Ui
 {
     public static readonly Font Base = new("Segoe UI", 9.75f);
 
+    /// <summary>The exe's own icon (app.ico, set as ApplicationIcon), for window title bars.</summary>
+    public static readonly Icon? AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+
     public static TableLayoutPanel Grid(int columns = 2)
     {
         var g = new TableLayoutPanel
@@ -66,7 +69,7 @@ internal static class Ui
     {
         using var f = new Form
         {
-            Text = title, Font = Base, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            Text = title, Font = Base, Icon = AppIcon, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false, MaximizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
         };
         var g = Grid();

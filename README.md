@@ -1,3 +1,5 @@
+<img src="assets/icon-256.png" alt="Password Vault icon" width="96" align="right">
+
 # Password Vault
 
 A password and secret manager for **Windows and Android**. It stores your vault in **GitHub, Dropbox or Google Drive**, or in a local file. Everything is encrypted on your computer before upload, so the cloud provider only ever holds an encrypted blob (zero-knowledge).
@@ -10,7 +12,17 @@ A password and secret manager for **Windows and Android**. It stores your vault 
 - Works offline from an encrypted local copy, and uploads pending changes when you're back online
 - Copied secrets are kept out of Windows clipboard history and cloud clipboard, and are cleared after 20 s
 - Auto-lock after 5 minutes of inactivity and when Windows is locked
+- **Quick unlock**: Windows Hello (face, fingerprint or PIN) on PC, fingerprint or face on Android. Optional; the master password is still asked for every 14 days.
 - You can change the master password. Other devices are asked for the new one, and their unsynced edits are kept
+
+## Quick unlock (Windows Hello / fingerprint / face)
+
+After you unlock with your master password once, the app offers quick unlock. It never stores the master password. It stores the vault's *encryption key*, wrapped by a key that only the device's secure hardware can use after you verify:
+
+- **Android:** an AES key in the Android Keystore (hardware-backed where available) that needs a strong biometric for every use. Adding or removing a fingerprint or face on the phone permanently invalidates it, so a newly added biometric can't open the vault.
+- **Windows:** a Windows Hello key in the TPM signs a fixed challenge after Hello confirms it's you. The signature is turned (HKDF) into the key that unwraps the vault key, and the stored record is also DPAPI-protected.
+
+Quick unlock turns itself off when the master password changes (on any device), and asks for the master password again every 14 days. You can switch it on or off from the vault menu.
 
 ## Security design
 

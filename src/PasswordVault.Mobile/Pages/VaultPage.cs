@@ -27,15 +27,17 @@ public sealed class VaultPage : ContentPage
         ToolbarItems.Add(new ToolbarItem("Lock", null, App.Lock));
         ToolbarItems.Add(new ToolbarItem("Sync now", null, async () => await RunAsync(() => _session.RefreshAsync())) { Order = ToolbarItemOrder.Secondary });
         ToolbarItems.Add(new ToolbarItem("Change master password", null, async () => await ChangeMasterAsync()) { Order = ToolbarItemOrder.Secondary });
+        if (BiometricUnlock.IsAvailable)
+            ToolbarItems.Add(new ToolbarItem("Fingerprint / face unlock…", null, async () => await ToggleBiometricAsync()) { Order = ToolbarItemOrder.Secondary });
         ToolbarItems.Add(new ToolbarItem("Storage settings", null, async () => await ChangeStorageAsync()) { Order = ToolbarItemOrder.Secondary });
 
         _list.ItemTemplate = new DataTemplate(() =>
         {
             var title = new Label { FontSize = 17 };
             title.SetBinding(Label.TextProperty, nameof(VaultEntry.Title));
-            var user = new Label { FontSize = 13, TextColor = Ui.Muted };
+            var user = new Label { FontSize = 13 }.Fg(Ui.Muted);
             user.SetBinding(Label.TextProperty, nameof(VaultEntry.Username));
-            var copy = new Button { Text = "Copy", FontSize = 13, BackgroundColor = Colors.Transparent, TextColor = Ui.Accent, VerticalOptions = LayoutOptions.Center };
+            var copy = Ui.TextButton("Copy", 13); copy.VerticalOptions = LayoutOptions.Center;
             copy.Clicked += async (s, args) =>
             {
                 if (((Button)s!).BindingContext is VaultEntry e && e.Password != "")
@@ -52,7 +54,7 @@ public sealed class VaultPage : ContentPage
             row.GestureRecognizers.Add(tap);
             return row;
         });
-        _list.EmptyView = new Label { Text = "No entries yet. Tap Add to create one.", TextColor = Ui.Muted, HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(0, 40) };
+        _list.EmptyView = new Label { Text = "No entries yet. Tap Add to create one.", HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(0, 40) }.Fg(Ui.Muted);
 
         _search.TextChanged += (_, _) => Populate();
         _refresh.Content = _list;
@@ -125,14 +127,15 @@ public sealed class VaultPage : ContentPage
         finally
         {
             Busy = false;
-            if (LockPending) App.Lock(); else Populate();
+            if (LockPending) App.Lock();
+            else { Populate(); await DropOutdatedBiometricAsync(); }
         }
     }
 
     private void ShowResult(SyncResult r)
     {
         _status.Text = r.Message;
-        _status.TextColor = r.State == SyncState.Synced ? Colors.SeaGreen : Colors.DarkGoldenrod;
+        _status.Fg(r.State == SyncState.Synced ? Ui.Good : Ui.Warn);
     }
 
     private async Task ChangeMasterAsync()
@@ -140,6 +143,41 @@ public sealed class VaultPage : ContentPage
         var pw = await PasswordPromptPage.ShowAsync(Navigation, "Change master password",
             "Enter a new master password (12+ characters). Your other devices will ask for it on their next sync.", confirm: true);
         if (pw is not null) await RunAsync(() => _session.ChangeMasterPasswordAsync(pw));
+    }
+
+    private async Task ToggleBiometricAsync()
+    {
+        var record = await BiometricUnlock.LoadAsync();
+        if (record is not null)
+        {
+            if (await DisplayAlertAsync("Fingerprint / face unlock", "Biometric unlock is on for this phone.", "Turn off", "Keep on"))
+            {
+                BiometricUnlock.Disable();
+                _status.Text = "Biometric unlock turned off.";
+            }
+            return;
+        }
+        if (!await DisplayAlertAsync("Fingerprint / face unlock",
+                "Unlock with your fingerprint or face instead of typing the master password. The vault key is kept in this phone's " +
+                "secure hardware and only released after a biometric check. Adding a new fingerprint turns this off automatically. " +
+                "Your master password is still needed every 14 days.", "Turn on", "Cancel")) return;
+        try
+        {
+            _status.Text = await Pages.UnlockPage.EnableBiometricAsync(_session) ? "Biometric unlock turned on." : "Biometric unlock not turned on.";
+        }
+        catch (Exception ex) { await Ui.Error(this, ex); }
+    }
+
+    /// <summary>If the vault key changed (master password changed here or on another device), a saved biometric key no longer fits.</summary>
+    private async Task DropOutdatedBiometricAsync()
+    {
+        var record = await BiometricUnlock.LoadAsync();
+        if (record is not null && !record.SaltBytes.AsSpan().SequenceEqual(_session.KeySalt))
+        {
+            BiometricUnlock.Disable();
+            await DisplayAlertAsync("Fingerprint / face unlock",
+                "The master password changed, so biometric unlock was turned off. You can turn it on again from the menu.", "OK");
+        }
     }
 
     private async Task ChangeStorageAsync()

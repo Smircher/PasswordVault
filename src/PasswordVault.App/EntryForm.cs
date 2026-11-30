@@ -21,6 +21,7 @@ internal sealed class EntryForm : Form
         Entry = entry.Clone();
         Text = isNew ? "Add entry" : $"Edit – {entry.Title}";
         Font = Ui.Base;
+        Icon = Ui.AppIcon;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;

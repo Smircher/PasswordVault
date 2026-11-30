@@ -33,6 +33,10 @@ public sealed class AppSettings
     public string LocalPath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "vault.pwv");
 
+    /// <summary>Windows Hello quick-unlock record (wrapped vault key), DPAPI-protected. Null when Hello unlock is off.</summary>
+    public string? QuickUnlockProtected { get; set; }
+    public bool QuickUnlockOffered { get; set; }
+
     public int AutoLockMinutes { get; set; } = 5;
     public int ClipboardClearSeconds { get; set; } = 20;
 

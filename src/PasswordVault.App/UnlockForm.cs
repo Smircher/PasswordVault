@@ -25,11 +25,16 @@ internal sealed class UnlockForm : Form
     public SyncResult? OpenResult { get; private set; }
     public AppSettings Settings => _settings;
 
+    private readonly Button _hello;
+    private QuickUnlockRecord? _record;
+    private bool _autoPrompted;
+
     public UnlockForm(AppSettings settings)
     {
         _settings = settings;
         Text = "Password Vault";
         Font = Ui.Base;
+        Icon = Ui.AppIcon;
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -46,11 +51,14 @@ internal sealed class UnlockForm : Form
 
         _go = Ui.Button("Unlock", async (_, _) => await GoAsync());
         var storageBtn = Ui.Button("Storage…", async (_, _) => await ChangeStorageAsync());
+        _hello = Ui.Button("Windows Hello", async (_, _) => await HelloAsync());
+        _hello.Visible = false;
         var quit = Ui.Button("Quit", result: DialogResult.Cancel);
         AcceptButton = _go; CancelButton = quit;
 
         Controls.Add(g);
         var buttons = Ui.Buttons(_go, quit);
+        buttons.Controls.Add(_hello);
         buttons.Controls.Add(storageBtn);
         Controls.Add(buttons);
         Shown += async (_, _) => await DetectAsync();
@@ -73,6 +81,82 @@ internal sealed class UnlockForm : Form
             _go.Enabled = false;
         }
         finally { SetBusy(false, null); _pw.Focus(); }
+        if (_storage is not null && !_creating) await PrepareHelloAsync();
+    }
+
+    /// <summary>Shows the Windows Hello option when it is set up for this vault, and prompts automatically once.</summary>
+    private async Task PrepareHelloAsync()
+    {
+        _record = await HelloUnlock.IsAvailableAsync() ? HelloUnlock.Load(_settings) : null;
+        _hello.Visible = false;
+        if (_record is null) return;
+        if (_record.PasswordDue(DateTimeOffset.UtcNow))
+        {
+            _hint.Text = "Please enter your master password – it's required every 14 days so you don't forget it.";
+            return;
+        }
+        _hello.Visible = true;
+        if (_autoPrompted) return;
+        _autoPrompted = true;
+        await HelloAsync();
+    }
+
+    private async Task HelloAsync()
+    {
+        if (_storage is null || _record is null) return;
+        SetBusy(true, "Waiting for Windows Hello…");
+        byte[]? key = null;
+        try
+        {
+            key = await HelloUnlock.UnlockAsync(_record);
+            if (key is null) { SetBusy(false, ""); _pw.Focus(); return; }   // cancelled: use the password
+            SetBusy(true, "Unlocking…");
+            (Session, OpenResult) = await VaultSession.OpenWithKeyAsync(_storage, _settings.CachePath, key, _record.SaltBytes);
+            DialogResult = DialogResult.OK;
+        }
+        catch (Exception ex) when (ex is QuickUnlockOutdatedException or QuickUnlockFailedException)
+        {
+            await HelloUnlock.DisableAsync(_settings);
+            _record = null; _hello.Visible = false;
+            SetBusy(false, ex.Message);
+            _pw.Focus();
+        }
+        catch (Exception ex) { SetBusy(false, Ui.Describe(ex)); }
+        finally
+        {
+            if (key is not null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
+            if (DialogResult != DialogResult.OK) SetBusy(false, null);
+        }
+    }
+
+    /// <summary>After a master-password unlock: refresh the 14-day reminder, or offer Windows Hello once.</summary>
+    private async Task AfterPasswordUnlockAsync(VaultSession session)
+    {
+        try
+        {
+            if (!await HelloUnlock.IsAvailableAsync()) return;
+            var record = HelloUnlock.Load(_settings);
+            if (record is not null)
+            {
+                if (record.SaltBytes.AsSpan().SequenceEqual(session.KeySalt)) { HelloUnlock.TouchPasswordUnlock(_settings, record); return; }
+                await HelloUnlock.DisableAsync(_settings);   // saved for an older master password
+            }
+            if (_settings.QuickUnlockOffered) return;
+            _settings.QuickUnlockOffered = true;
+            _settings.Save();
+            if (MessageBox.Show(this, "Unlock with Windows Hello (face, fingerprint or PIN) next time?\n\n" +
+                                      "Your master password is still needed every 14 days.",
+                    "Faster unlock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            await EnableHelloAsync(_settings, session, this);
+        }
+        catch (Exception ex) { Ui.Error(this, ex); }
+    }
+
+    internal static async Task<bool> EnableHelloAsync(AppSettings settings, VaultSession session, IWin32Window owner)
+    {
+        var key = session.ExportKey();
+        try { return await HelloUnlock.EnableAsync(settings, key, session.KeySalt); }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
     }
 
     private void SetMode()
@@ -111,6 +195,7 @@ internal sealed class UnlockForm : Form
                 (Session, OpenResult) = await VaultSession.OpenAsync(_storage, _settings.CachePath, pw);
             }
             _pw.Clear(); _confirm.Clear();
+            await AfterPasswordUnlockAsync(Session);
             DialogResult = DialogResult.OK;
         }
         catch (VaultAuthenticationException)

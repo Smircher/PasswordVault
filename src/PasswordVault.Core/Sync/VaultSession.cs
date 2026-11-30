@@ -54,8 +54,38 @@ public sealed class VaultSession : IDisposable
     }
 
     /// <summary>Downloads (or falls back to the offline copy) and decrypts. Throws VaultAuthenticationException on a wrong password.</summary>
-    public static async Task<(VaultSession Session, SyncResult Result)> OpenAsync(IVaultStorage storage, string cachePath,
-        string masterPassword, CancellationToken ct = default)
+    public static Task<(VaultSession Session, SyncResult Result)> OpenAsync(IVaultStorage storage, string cachePath,
+        string masterPassword, CancellationToken ct = default) =>
+        OpenCoreAsync(storage, cachePath, PasswordKey(masterPassword, ct), ct);
+
+    /// <summary>
+    /// Opens with a key saved by quick unlock (biometrics / Windows Hello) instead of the master password.
+    /// <paramref name="keySalt"/> is the vault salt the key was saved for; if the vault has since been re-keyed
+    /// (master password changed anywhere) this throws <see cref="QuickUnlockOutdatedException"/>.
+    /// </summary>
+    public static Task<(VaultSession Session, SyncResult Result)> OpenWithKeyAsync(IVaultStorage storage, string cachePath,
+        byte[] key, byte[] keySalt, CancellationToken ct = default) =>
+        OpenCoreAsync(storage, cachePath, kdf =>
+        {
+            if (!CryptographicOperations.FixedTimeEquals(kdf.Salt, keySalt)) throw new QuickUnlockOutdatedException();
+            return Task.FromResult(key.ToArray());
+        }, ct);
+
+    /// <summary>A copy of the vault key, for quick unlock to wrap with a hardware-bound key. Caller must wipe it.</summary>
+    public byte[] ExportKey()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _key.ToArray();
+    }
+
+    /// <summary>Salt of the current key; identifies which master password a saved quick-unlock key belongs to.</summary>
+    public byte[] KeySalt => _kdf.Salt.ToArray();
+
+    private static Func<KdfParams, Task<byte[]>> PasswordKey(string password, CancellationToken ct) =>
+        kdf => Task.Run(() => VaultCrypto.DeriveKey(password, kdf), ct);
+
+    private static async Task<(VaultSession Session, SyncResult Result)> OpenCoreAsync(IVaultStorage storage, string cachePath,
+        Func<KdfParams, Task<byte[]>> keyFor, CancellationToken ct)
     {
         var cache = OfflineCache.Load(cachePath);
         RemoteBlob? remote;
@@ -65,7 +95,7 @@ public sealed class VaultSession : IDisposable
         }
         catch (Exception ex) when (IsOffline(ex) && cache is not null)
         {
-            var (k, kdf, d) = await DecryptAsync(cache.Data, masterPassword, ct);
+            var (k, kdf, d) = await DecryptAsync(cache.Data, keyFor);
             var s = new VaultSession(storage, cachePath, k, kdf, d, cache.Revision, cache.Pending);
             return (s, new SyncResult(SyncState.Offline, "Offline – showing the copy saved on this computer."));
         }
@@ -73,7 +103,7 @@ public sealed class VaultSession : IDisposable
         if (remote is null)
             throw new StorageException("No vault was found in this storage location.");
 
-        var (key, remoteKdf, data) = await DecryptAsync(remote.Data, masterPassword, ct);
+        var (key, remoteKdf, data) = await DecryptAsync(remote.Data, keyFor);
         var session = new VaultSession(storage, cachePath, key, remoteKdf, data, remote.Revision, pending: false);
 
         // Unsynced edits made offline last time: fold them in and push.
@@ -177,7 +207,7 @@ public sealed class VaultSession : IDisposable
     public async Task<SyncResult> AdoptRemotePasswordAsync(string newPassword, CancellationToken ct = default)
     {
         var remote = await _storage.DownloadAsync(ct) ?? throw new StorageException("The vault is no longer in cloud storage.");
-        var (key, kdf, remoteData) = await DecryptAsync(remote.Data, newPassword, ct);
+        var (key, kdf, remoteData) = await DecryptAsync(remote.Data, PasswordKey(newPassword, ct));
         CryptographicOperations.ZeroMemory(_key);
         _key = key; _kdf = kdf;
         Data = VaultMerger.Merge(Data, remoteData);
@@ -199,11 +229,11 @@ public sealed class VaultSession : IDisposable
         OfflineCache.Save(_cachePath, new OfflineCache(blob, _revision, _pendingUpload));
     }
 
-    private static async Task<(byte[] Key, KdfParams Kdf, VaultData Data)> DecryptAsync(byte[] file, string password,
-        CancellationToken ct)
+    private static async Task<(byte[] Key, KdfParams Kdf, VaultData Data)> DecryptAsync(byte[] file,
+        Func<KdfParams, Task<byte[]>> keyFor)
     {
         var kdf = VaultCrypto.ReadKdf(file);
-        var key = await Task.Run(() => VaultCrypto.DeriveKey(password, kdf), ct);
+        var key = await keyFor(kdf);
         try { return (key, kdf, VaultCrypto.Decrypt(file, key)); }
         catch { CryptographicOperations.ZeroMemory(key); throw; }
     }
@@ -244,3 +274,6 @@ internal sealed record OfflineCache(byte[] Data, string? Revision, bool Pending)
 /// <summary>Another device re-encrypted the vault under a new master password.</summary>
 public sealed class MasterPasswordChangedException()
     : Exception("The master password was changed on another device. Enter the new master password to keep syncing.");
+/// <summary>The saved quick-unlock key belongs to an older master password; the user must unlock with the password.</summary>
+public sealed class QuickUnlockOutdatedException()
+    : Exception("The master password was changed, so quick unlock was turned off. Unlock with your master password, then turn it on again.");

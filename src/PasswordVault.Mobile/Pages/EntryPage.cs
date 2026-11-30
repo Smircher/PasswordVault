@@ -71,7 +71,7 @@ public sealed class EntryPage : ContentPage
         {
             g.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
             var (text, click) = buttons[i];
-            var b = new Button { Text = text, Padding = new Thickness(10, 0), FontSize = 13, BackgroundColor = Colors.Transparent, TextColor = Ui.Accent };
+            var b = Ui.TextButton(text, 13);
             b.Clicked += async (_, _) => await click();
             g.Add(b, i + 1, 0);
         }
@@ -100,7 +100,7 @@ public sealed class EntryPage : ContentPage
         var o = new GeneratorOptions((int)_len.Value, Symbols: _symbols.IsChecked);
         _pw.Text = PasswordGenerator.Generate(o);
         _strength.Text = $"Generated: ~{PasswordGenerator.EntropyBits(o):0} bits of entropy";
-        _strength.TextColor = Colors.SeaGreen;
+        _strength.Fg(Ui.Good);
     }
 
     private void UpdateStrength()
@@ -110,7 +110,7 @@ public sealed class EntryPage : ContentPage
                    (p.Any(c => !char.IsLetterOrDigit(c)) ? 32 : 0);
         var bits = pool == 0 ? 0 : p.Length * Math.Log2(pool);
         _strength.Text = p.Length == 0 ? "" : $"Strength: {bits switch { < 40 => "weak", < 64 => "fair", < 90 => "strong", _ => "very strong" }} (≤{bits:0} bits)";
-        _strength.TextColor = bits < 40 ? Colors.Firebrick : bits < 64 ? Colors.DarkGoldenrod : Colors.SeaGreen;
+        _strength.Fg(bits < 40 ? Ui.Bad : bits < 64 ? Ui.Warn : Ui.Good);
     }
 
     private async Task SaveAsync()

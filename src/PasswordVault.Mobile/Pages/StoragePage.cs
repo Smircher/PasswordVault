@@ -53,29 +53,70 @@ public sealed class StoragePage : ContentPage
         switch (Kind)
         {
             case ProviderKind.GitHub:
+                _fields.Add(Guide(SetupGuides.GitHub));
                 Add("Owner", _ghOwner); Add("Repository", _ghRepo); Add("File path in repo", _ghPath); Add("Branch", _ghBranch);
                 Add("Access token", _ghToken);
-                _fields.Add(Ui.Help("Fine-grained token with access to only this repository, permission Contents: Read and write. " +
-                                    "Tip: create a separate token for the phone so you can revoke it on its own."));
+                _fields.Add(Ui.Help(SetupGuides.GitHub.OtherDevices!));
                 break;
             case ProviderKind.Dropbox:
+                _fields.Add(Guide(SetupGuides.Dropbox));
                 Add("App key", _dbxKey); Add("File path", _dbxPath);
                 _fields.Add(Ui.Secondary(_s.DropboxRefreshToken == "" ? "Connect Dropbox" : "Reconnect Dropbox", ConnectDropboxAsync));
-                _fields.Add(Ui.Help("Use the same Dropbox app key as on your PC (App folder access, files.content.read/write)."));
+                _fields.Add(Ui.Help(SetupGuides.Dropbox.OtherDevices!));
                 break;
             case ProviderKind.GoogleDrive:
+                _fields.Add(Guide(SetupGuides.GoogleDrive));
                 Add("OAuth client ID", _gId); Add("Client secret", _gSecret); Add("File name in Drive", _gFile);
                 _fields.Add(Ui.Secondary(_s.GoogleRefreshToken == "" ? "Connect Google Drive" : "Reconnect Google Drive", ConnectGoogleAsync));
-                _fields.Add(Ui.Help("Use the same 'Desktop app' OAuth client as on your PC. Google only lets the app see files it created."));
+                _fields.Add(Ui.Help(SetupGuides.GoogleDrive.OtherDevices!));
                 break;
             case ProviderKind.LocalFile:
-                _fields.Add(Ui.Help("The vault stays in this app's private storage and is not synced. Uninstalling the app deletes it."));
+                _fields.Add(Guide(SetupGuides.LocalFile));
+                _fields.Add(Ui.Help("The vault stays in this app's private storage. Uninstalling the app deletes it."));
                 break;
         }
 
         void Add(string caption, View v) { _fields.Add(Ui.Caption(caption)); _fields.Add(v); }
     }
 
+    /// <summary>Numbered setup steps; steps that need a website get a link that opens it in the browser.</summary>
+    private static View Guide(SetupGuide guide)
+    {
+        var stack = new VerticalStackLayout { Spacing = 8 };
+        stack.Add(new Label { Text = "How to set this up", FontSize = 16, FontAttributes = FontAttributes.Bold });
+        stack.Add(new Label { Text = guide.Intro, FontSize = 13 }.Fg(Ui.Muted));
+        for (var i = 0; i < guide.Steps.Count; i++)
+        {
+            var step = guide.Steps[i];
+            var row = new Grid { ColumnDefinitions = { new(new GridLength(24)), new(GridLength.Star) } };
+            row.Add(new Label { Text = $"{i + 1}.", FontAttributes = FontAttributes.Bold, FontSize = 14 }, 0, 0);
+            var body = new VerticalStackLayout { Spacing = 2 };
+            body.Add(new Label { Text = step.Text, FontSize = 14 });
+            if (step.Url is { } url)
+            {
+                var link = new Label
+                {
+                    Text = $"{step.LinkText ?? "Open"} ↗", FontSize = 14,
+                    TextDecorations = TextDecorations.Underline, Padding = new Thickness(0, 4),
+                };
+                var tap = new TapGestureRecognizer();
+                tap.Tapped += async (_, _) => await Browser.Default.OpenAsync(url, BrowserLaunchMode.SystemPreferred);
+                link.Fg(Ui.Link);
+                link.GestureRecognizers.Add(tap);
+                body.Add(link);
+            }
+            row.Add(body, 1, 0);
+            stack.Add(row);
+        }
+        var box = new Border
+        {
+            Content = stack, Padding = new Thickness(14, 12), Margin = new Thickness(0, 12, 0, 4),
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
+        };
+        box.Themed(VisualElement.BackgroundColorProperty, Ui.Panel);
+        box.Themed(Border.StrokeProperty, Ui.PanelEdge);
+        return box;
+    }
     private async Task ConnectDropboxAsync()
     {
         var key = _dbxKey.Text?.Trim() ?? "";

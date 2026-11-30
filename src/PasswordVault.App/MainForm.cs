@@ -31,6 +31,7 @@ internal sealed class MainForm : Form
         _session = session; _settings = settings;
         Text = "Password Vault";
         Font = Ui.Base;
+        Icon = Ui.AppIcon;
         Size = new Size(940, 600);
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
@@ -54,6 +55,7 @@ internal sealed class MainForm : Form
         ]);
         var menu = new ToolStripDropDownButton("Vault ▾") { Alignment = ToolStripItemAlignment.Right, ShowDropDownArrow = false };
         menu.DropDownItems.Add("Change master password…", null, async (_, _) => await ChangeMasterAsync());
+        menu.DropDownItems.Add("Windows Hello unlock…", null, async (_, _) => await ToggleHelloAsync());
         menu.DropDownItems.Add("Storage settings…", null, (_, _) => ChangeStorage());
         menu.DropDownItems.Add(new ToolStripSeparator());
         menu.DropDownItems.Add("Lock  (Ctrl+L)", null, (_, _) => Lock());
@@ -203,7 +205,7 @@ internal sealed class MainForm : Form
         {
             _busy = false; _list.Enabled = true;
             if (_lockPending) Lock();
-            else { Populate(); _list.Focus(); }
+            else { Populate(); _list.Focus(); await DropOutdatedHelloAsync(); }
         }
     }
 
@@ -223,6 +225,50 @@ internal sealed class MainForm : Form
             MessageBox.Show(this, "The passwords do not match."); return;
         }
         await RunAsync(() => _session.ChangeMasterPasswordAsync(pw));
+    }
+
+    private async Task ToggleHelloAsync()
+    {
+        if (!await HelloUnlock.IsAvailableAsync())
+        {
+            MessageBox.Show(this, "Windows Hello isn't set up on this PC. Set up a Hello PIN, face or fingerprint in Windows Settings → Accounts → Sign-in options first.",
+                "Windows Hello unlock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (HelloUnlock.Load(_settings) is not null)
+        {
+            if (MessageBox.Show(this, "Windows Hello unlock is on for this PC. Turn it off?", "Windows Hello unlock",
+                    MessageBoxButtons.YesNo) == DialogResult.Yes)
+            {
+                await HelloUnlock.DisableAsync(_settings);
+                _status.Text = "Windows Hello unlock turned off.";
+            }
+            return;
+        }
+        if (MessageBox.Show(this,
+                "Unlock with Windows Hello (face, fingerprint or PIN) instead of typing the master password.\n\n" +
+                "The vault key is protected by a Hello key in this PC's security chip and is only released after Hello confirms it's you. " +
+                "Your master password is still needed every 14 days.\n\nTurn it on?",
+                "Windows Hello unlock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try
+        {
+            _status.Text = await UnlockForm.EnableHelloAsync(_settings, _session, this)
+                ? "Windows Hello unlock turned on." : "Windows Hello unlock not turned on.";
+        }
+        catch (Exception ex) { Ui.Error(this, ex); }
+    }
+
+    /// <summary>If the vault key changed (master password changed here or elsewhere), the saved Hello key no longer fits.</summary>
+    private async Task DropOutdatedHelloAsync()
+    {
+        if (_session.Data is null || IsDisposed) return;
+        var record = HelloUnlock.Load(_settings);
+        if (record is not null && !record.SaltBytes.AsSpan().SequenceEqual(_session.KeySalt))
+        {
+            await HelloUnlock.DisableAsync(_settings);
+            MessageBox.Show(this, "The master password changed, so Windows Hello unlock was turned off. You can turn it on again from the Vault menu.",
+                "Windows Hello unlock");
+        }
     }
 
     private void ChangeStorage()

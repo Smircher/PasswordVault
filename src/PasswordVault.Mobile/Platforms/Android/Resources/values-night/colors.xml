@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark theme: lighter accent so selected radio buttons, switches and cursors stay visible on dark backgrounds. -->
+<resources>
+    <color name="colorPrimary">#3C5A99</color>
+    <color name="colorPrimaryDark">#1B2740</color>
+    <color name="colorAccent">#9DB8F2</color>
+</resources>
