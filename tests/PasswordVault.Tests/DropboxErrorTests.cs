@@ -58,6 +58,27 @@ public class DropboxErrorTests
         Assert.Contains("file path", ex.Message);
     }
 
+    private static HttpClient TokenEndpoint(string scope) => new(new Stub(_ => Json(HttpStatusCode.OK,
+        $$"""{"access_token":"at","refresh_token":"rt","expires_in":14400,"scope":"{{scope}}"}""")));
+
+    [Fact]
+    public async Task Connect_WithoutFilePermissions_IsRefusedWithTheFix()
+    {
+        var ex = await Assert.ThrowsAsync<StorageAuthException>(() => DropboxStorage.ExchangeCodeAsync(
+            "key", "code", PkcePair.Create(), default, TokenEndpoint("account_info.read files.metadata.read")));
+        Assert.Contains("files.content.read", ex.Message);
+        Assert.Contains("files.content.write", ex.Message);
+        Assert.Contains("not saved", ex.Message);
+    }
+
+    [Fact]
+    public async Task Connect_WithFilePermissions_ReturnsRefreshToken()
+    {
+        var rt = await DropboxStorage.ExchangeCodeAsync("key", "code", PkcePair.Create(), default,
+            TokenEndpoint("account_info.read files.content.read files.content.write files.metadata.read"));
+        Assert.Equal("rt", rt);
+    }
+
     [Fact]
     public async Task NotFound_IsNull_AndConflict_IsConflict()
     {

@@ -36,12 +36,22 @@ public sealed class DropboxStorage : IVaultStorage
     public static string GetAuthorizeUrl(string appKey, PkcePair pkce) =>
         "https://www.dropbox.com/oauth2/authorize" +
         $"?client_id={Uri.EscapeDataString(appKey)}&response_type=code&token_access_type=offline" +
-        $"&code_challenge={pkce.Challenge}&code_challenge_method=S256";
+        $"&code_challenge={pkce.Challenge}&code_challenge_method=S256" +
+        // Ask for exactly the file permissions: Dropbox's own page then says so if the app doesn't have them.
+        $"&scope={Uri.EscapeDataString(string.Join(' ', RequiredScopes))}";
 
-    /// <summary>Step 2: exchange the pasted code for a refresh token.</summary>
-    public static async Task<string> ExchangeCodeAsync(string appKey, string code, PkcePair pkce, CancellationToken ct = default)
+    /// <summary>Permissions the Dropbox app must have; Dropbox grants them only to connections made after they were submitted.</summary>
+    public static readonly string[] RequiredScopes = ["files.content.read", "files.content.write"];
+
+    /// <summary>
+    /// Step 2: exchange the pasted code for a refresh token. Refuses the connection (with the exact fix) if Dropbox
+    /// did not grant the file permissions, so the problem shows up here rather than later when adding a vault.
+    /// </summary>
+    public static async Task<string> ExchangeCodeAsync(string appKey, string code, PkcePair pkce, CancellationToken ct = default,
+        HttpClient? httpClient = null)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var owned = httpClient is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) } : null;
+        var http = httpClient ?? owned!;
         var r = await OAuthHttp.PostTokenAsync(http, TokenUrl, new()
         {
             ["grant_type"] = "authorization_code",
@@ -49,6 +59,16 @@ public sealed class DropboxStorage : IVaultStorage
             ["client_id"] = appKey,
             ["code_verifier"] = pkce.Verifier,
         }, ct);
+        if (r.Scope is { } granted)
+        {
+            var have = granted.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var missing = RequiredScopes.Where(s => !have.Contains(s)).ToList();
+            if (missing.Count > 0)
+                throw new StorageAuthException(
+                    $"Dropbox connected, but your Dropbox app doesn't have the {string.Join(" and ", missing.Select(m => $"\"{m}\""))} permission. " +
+                    "In the Dropbox App Console open your app → Permissions, tick files.content.read and files.content.write, press Submit, " +
+                    "then press Connect Dropbox here again. The account was not saved.");
+        }
         return r.RefreshToken ?? throw new StorageAuthException("Dropbox did not return a refresh token.");
     }
 
@@ -118,7 +138,7 @@ public sealed class DropboxStorage : IVaultStorage
         throw ErrorFor(resp.StatusCode, await resp.Content.ReadAsStringAsync(ct));
     }
 
-    internal const string ReconnectHint = "Open Manage vaults → your Dropbox account → Reconnect Dropbox.";
+    internal const string ReconnectHint = "open Manage vaults → your Dropbox account → Reconnect Dropbox.";
 
     /// <summary>Turns Dropbox's error (JSON with an error_summary, or plain text for bad requests) into an actionable message.</summary>
     internal static Exception ErrorFor(HttpStatusCode status, string body)
@@ -131,7 +151,7 @@ public sealed class DropboxStorage : IVaultStorage
                 "Permissions, tick files.content.read and files.content.write and press Submit. Then " + ReconnectHint +
                 " (Dropbox only applies permissions to connections made after they were submitted.)");
         if (status == HttpStatusCode.Unauthorized)
-            return new StorageAuthException($"Dropbox no longer accepts this connection ({(summary == "" ? "unauthorized" : summary)}). {ReconnectHint}");
+            return new StorageAuthException($"Dropbox no longer accepts this connection ({(summary == "" ? "unauthorized" : summary)}). To fix it, {ReconnectHint}");
         if (summary.StartsWith("path/malformed_path") || summary.StartsWith("path/disallowed_name"))
             return new StorageException("Dropbox doesn't accept that file path. Use something simple like /work.pwv.");
         if (summary.StartsWith("path/insufficient_space"))

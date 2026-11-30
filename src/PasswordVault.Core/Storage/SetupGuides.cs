@@ -34,7 +34,7 @@ public static class SetupGuides
         [
             new("Open the Dropbox App Console and create an app: choose \"Scoped access\", then \"App folder\", and give it a unique name such as \"PasswordVault-yourname\".",
                 "https://www.dropbox.com/developers/apps/create", "Open App Console"),
-            new("In the app's Permissions tab, tick files.content.read and files.content.write, then press Submit at the bottom of the page."),
+            new("In the app's Permissions tab, tick files.content.read and files.content.write, then press Submit at the bottom of the page. Do this BEFORE connecting: Dropbox only gives these permissions to connections made after they were submitted."),
             new("In the Settings tab, copy the App key and paste it below. (You do not need the App secret.)"),
             new("Press \"Connect Dropbox\", sign in, choose Allow, then copy the code Dropbox shows and paste it back here. The account is saved straight away."),
         ],
