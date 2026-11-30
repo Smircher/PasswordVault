@@ -154,3 +154,7 @@ src/PasswordVault.App      Windows app (WinForms), DPAPI-protected settings
 src/PasswordVault.Mobile   Android app (.NET MAUI), Keystore-protected settings
 tests/PasswordVault.Tests  crypto, tamper detection, merge, multi-device sync, offline, provider HTTP stubs
 ```
+
+## License
+
+[MIT](LICENSE). The bundled Open Sans fonts (Android app) are under the SIL Open Font License.
